@@ -1,0 +1,533 @@
+/* Estilos del sistema de Toasts Premium (Figma Style) */
+
+.toast-position-container {
+  position: fixed;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+  max-width: 420px;
+  padding: 24px;
+  z-index: 999999;
+  pointer-events: none; /* Dejar pasar los clicks al fondo */
+}
+
+/* Posiciones */
+.toast-position-container.top-right {
+  top: 0;
+  right: 0;
+  align-items: flex-end;
+}
+
+.toast-position-container.top-left {
+  top: 0;
+  left: 0;
+  align-items: flex-start;
+}
+
+.toast-position-container.bottom-right {
+  bottom: 0;
+  right: 0;
+  align-items: flex-end;
+}
+
+.toast-position-container.bottom-left {
+  bottom: 0;
+  left: 0;
+  align-items: flex-start;
+}
+
+.toast-position-container.top-center {
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  align-items: center;
+}
+
+.toast-position-container.bottom-center {
+  bottom: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  align-items: center;
+}
+
+/* Tarjeta individual del Toast */
+.toast-item-card {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 400px;
+  padding: 16px;
+  border-radius: 12px;
+  pointer-events: auto; /* Habilitar interacción con el toast */
+  transition: all 0.35s cubic-bezier(0.16, 1, 0.3, 1);
+  font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  position: relative;
+}
+
+/* Animaciones de entrada/salida */
+.toast-item-card.entering {
+  animation: toast-fade-in 0.4s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+.toast-item-card.exiting {
+  animation: toast-fade-out 0.3s cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+
+@keyframes toast-fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.96);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes toast-fade-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.95);
+  }
+}
+
+/* Temas Claro y Oscuro del Toast */
+.toast-item-card.light {
+  background: #ffffff;
+  border: 1px solid rgba(0, 0, 0, 0.06);
+  box-shadow: 
+    0 4px 6px -1px rgba(0, 0, 0, 0.05),
+    0 10px 15px -3px rgba(0, 0, 0, 0.03),
+    0 12px 24px 2px rgba(0, 0, 0, 0.04);
+}
+
+.toast-item-card.dark {
+  background: #0e0f11; /* Negro Figma premium */
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 
+    0 4px 6px -1px rgba(0, 0, 0, 0.15),
+    0 12px 20px -3px rgba(0, 0, 0, 0.25),
+    0 15px 30px 4px rgba(0, 0, 0, 0.3);
+}
+
+/* Layout del Toast */
+.toast-main-layout {
+  display: flex;
+  gap: 14px;
+  align-items: flex-start;
+  width: 100%;
+}
+
+/* Iconos */
+.toast-icon-wrapper {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Estilo Success Glowing (ej. Amélie Laurent) */
+.toast-icon-wrapper.success .icon-success-circle {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+}
+
+.toast-item-card.light .toast-icon-wrapper.success .icon-success-circle {
+  background: #ecfdf5;
+  border: 1.5px solid #10b981;
+  color: #059669;
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.15);
+}
+
+.toast-item-card.dark .toast-icon-wrapper.success .icon-success-circle {
+  background: #064e3b;
+  border: 2px solid #34d399;
+  color: #34d399;
+  box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.2);
+}
+
+/* Estilo Upload (ej. Uploading files) */
+.toast-icon-wrapper.upload .icon-upload-box {
+  width: 40px;
+  height: 40px;
+  border-radius: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.toast-item-card.light .toast-icon-wrapper.upload .icon-upload-box {
+  background: #ffffff;
+  border: 1px solid #e4e4e7;
+  color: #4f46e5;
+  box-shadow: 0 2px 4px rgba(0,0,0,0.02);
+}
+
+.toast-item-card.dark .toast-icon-wrapper.upload .icon-upload-box {
+  background: #18181b;
+  border: 1px solid #27272a;
+  color: #818cf8;
+}
+
+/* Estilo Update / Cube (ej. A new update is available) */
+.toast-icon-wrapper.update .icon-update-box {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.toast-item-card.light .toast-icon-wrapper.update .icon-update-box {
+  background: #f4f4f5;
+  border: 1px solid #e4e4e7;
+  color: #71717a;
+}
+
+.toast-item-card.dark .toast-icon-wrapper.update .icon-update-box {
+  background: #18181b;
+  border: 1px solid #27272a;
+  color: #ffffff;
+}
+
+/* Avatar de Usuario con punto online (ej. Sienna Hewitt) */
+.toast-avatar-wrapper {
+  position: relative;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+}
+
+.toast-avatar-img {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 1.5px solid rgba(0, 0, 0, 0.05);
+}
+
+.toast-item-card.dark .toast-avatar-img {
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+.toast-avatar-status-badge {
+  position: absolute;
+  bottom: 0;
+  right: 0;
+  width: 11px;
+  height: 11px;
+  background: #10b981; /* Verde online */
+  border: 2px solid #ffffff;
+  border-radius: 50%;
+}
+
+.toast-item-card.dark .toast-avatar-status-badge {
+  border-color: #0e0f11;
+}
+
+/* Contenido de texto */
+.toast-content-wrapper {
+  flex-grow: 1;
+  display: flex;
+  flex-direction: column;
+  padding-right: 22px; /* Espacio para el botón cerrar */
+}
+
+.toast-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+
+.toast-title-container {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.toast-title-text {
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 20px;
+}
+
+.toast-item-card.light .toast-title-text {
+  color: #18181b;
+}
+
+.toast-item-card.dark .toast-title-text {
+  color: #ffffff;
+}
+
+/* Separador pipe | */
+.toast-header-separator {
+  font-size: 12px;
+  font-weight: 300;
+  user-select: none;
+}
+
+.toast-item-card.light .toast-header-separator {
+  color: #d4d4d8;
+}
+
+.toast-item-card.dark .toast-header-separator {
+  color: #3f3f46;
+}
+
+.toast-title-badge {
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 16px;
+}
+
+.toast-item-card.light .toast-title-badge {
+  color: #71717a;
+}
+
+.toast-item-card.dark .toast-title-badge {
+  color: #a1a1aa;
+}
+
+.toast-meta-text {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.toast-item-card.light .toast-meta-text {
+  color: #71717a;
+}
+
+.toast-item-card.dark .toast-meta-text {
+  color: #71717a;
+}
+
+.toast-message-text {
+  font-size: 13px;
+  font-weight: 400;
+  line-height: 18px;
+}
+
+.toast-item-card.light .toast-message-text {
+  color: #52525b; /* Zinc 600 */
+}
+
+.toast-item-card.dark .toast-message-text {
+  color: #a1a1aa; /* Zinc 400 */
+}
+
+/* Barra de progreso */
+.toast-progress-container {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  width: 100%;
+}
+
+.toast-progress-track {
+  flex-grow: 1;
+  height: 6px;
+  border-radius: 9999px;
+  overflow: hidden;
+}
+
+.toast-item-card.light .toast-progress-track {
+  background: #f4f4f5;
+}
+
+.toast-item-card.dark .toast-progress-track {
+  background: #18181b;
+}
+
+.toast-progress-bar {
+  height: 100%;
+  border-radius: 9999px;
+  background: #6366f1; /* Indigo 500 */
+  transition: width 0.3s ease;
+}
+
+.toast-progress-percentage {
+  font-size: 12px;
+  font-weight: 500;
+  min-width: 28px;
+  text-align: right;
+}
+
+.toast-item-card.light .toast-progress-percentage {
+  color: #71717a;
+}
+
+.toast-item-card.dark .toast-progress-percentage {
+  color: #a1a1aa;
+}
+
+/* Botones de acción */
+.toast-actions-container {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 12px;
+  flex-wrap: wrap;
+}
+
+.toast-action-btn {
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  background: transparent;
+  border: none;
+  transition: all 0.2s ease;
+  outline: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* Variante Link (como Amélie Laurent o Uploading) */
+.toast-action-btn.link {
+  padding: 0;
+  font-weight: 600;
+}
+
+.toast-item-card.light .toast-action-btn.link {
+  color: #71717a;
+}
+
+.toast-item-card.light .toast-action-btn.link:hover {
+  color: #18181b;
+  text-decoration: underline;
+}
+
+.toast-item-card.dark .toast-action-btn.link {
+  color: rgba(255, 255, 255, 0.4);
+}
+
+.toast-item-card.dark .toast-action-btn.link:hover {
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+/* Último botón del link (ej. View profile, Upload another) */
+.toast-actions-container .toast-action-btn.link:last-child {
+  margin-left: 8px;
+}
+
+.toast-item-card.light .toast-actions-container .toast-action-btn.link:last-child {
+  color: #4f46e5;
+}
+
+.toast-item-card.light .toast-actions-container .toast-action-btn.link:last-child:hover {
+  color: #3730a3;
+}
+
+.toast-item-card.dark .toast-actions-container .toast-action-btn.link:last-child {
+  color: #818cf8;
+}
+
+.toast-item-card.dark .toast-actions-container .toast-action-btn.link:last-child:hover {
+  color: #a5b4fc;
+}
+
+/* Variante Primaria (ej. Reply) */
+.toast-action-btn.primary {
+  background: #4f46e5;
+  color: #ffffff;
+  padding: 6px 14px;
+  border-radius: 6px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+}
+
+.toast-action-btn.primary:hover {
+  background: #3730a3;
+}
+
+/* Variante Secundaria (ej. Dismiss claro) */
+.toast-action-btn.secondary {
+  background: #ffffff;
+  color: #3f3f46;
+  border: 1px solid #e4e4e7;
+  padding: 6px 14px;
+  border-radius: 6px;
+}
+
+.toast-action-btn.secondary:hover {
+  background: #f4f4f5;
+  color: #18181b;
+  border-color: #d4d4d8;
+}
+
+/* Variante Primaria Oscura (ej. Install now) */
+.toast-action-btn.primary-dark {
+  background: #f4f4f5;
+  color: #18181b;
+  padding: 6px 14px;
+  border-radius: 6px;
+  box-shadow: 0 1px 2px rgba(0,0,0,0.1);
+}
+
+.toast-action-btn.primary-dark:hover {
+  background: #ffffff;
+}
+
+/* Variante Secundaria Oscura (ej. Skip this update) */
+.toast-action-btn.secondary-dark {
+  background: transparent;
+  color: #e4e4e7;
+  border: 1px solid #27272a;
+  padding: 6px 14px;
+  border-radius: 6px;
+}
+
+.toast-action-btn.secondary-dark:hover {
+  background: #18181b;
+  color: #ffffff;
+  border-color: #3f3f46;
+}
+
+/* Botón cerrar (X) */
+.toast-close-btn {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  background: transparent;
+  border: none;
+  cursor: pointer;
+  padding: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
+  transition: all 0.2s ease;
+}
+
+.toast-item-card.light .toast-close-btn {
+  color: #a1a1aa;
+}
+
+.toast-item-card.light .toast-close-btn:hover {
+  color: #71717a;
+  background: #f4f4f5;
+}
+
+.toast-item-card.dark .toast-close-btn {
+  color: #71717a;
+}
+
+.toast-item-card.dark .toast-close-btn:hover {
+  color: #ffffff;
+  background: #18181b;
+}

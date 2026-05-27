@@ -68,7 +68,7 @@ type ApiErrorResponse = {
     message?: string;
     error?: string;
     non_field_errors?: string[];
-    errors?: Record<string, string | string[]>;
+    errors?: Record<string, string | string[]> | string[];
 };
 
 type RetryableRequestConfig = AxiosRequestConfig & {
@@ -80,13 +80,14 @@ type FailedRequest = {
     reject: (error: unknown) => void;
 };
 
-type UserData = {
-    id: number;
+export type UserData = {
+    id: number | string;
     first_name: string;
     last_name: string;
     email: string;
     phone: string;
     address: string;
+    is_wallets?: boolean;
 }
 
 let isRefreshing = false;
@@ -323,36 +324,716 @@ export const getApiErrorMessage = (
     error: unknown,
     fallback = "No se pudo completar la solicitud.",
 ): string => {
+    const isTechnicalMessage = (value: string): boolean =>
+        /\b(FOR UPDATE|Traceback|IntegrityError|OperationalError|ProgrammingError|DatabaseError|SELECT|INSERT|UPDATE|DELETE FROM)\b/i.test(value);
+
+    const cleanMessage = (value: unknown): string | null => {
+        if (typeof value !== "string") return null;
+
+        const trimmed = value.trim();
+        if (!trimmed) return null;
+        if (isTechnicalMessage(trimmed)) return null;
+
+        const errorDetailMatch = trimmed.match(/ErrorDetail\(string=(['"])(.*?)\1,\s*code=/);
+        if (errorDetailMatch?.[2]) {
+            return isTechnicalMessage(errorDetailMatch[2]) ? null : errorDetailMatch[2];
+        }
+
+        return trimmed;
+    };
+
     if (axios.isAxiosError<ApiErrorResponse>(error)) {
         const data = error.response?.data;
 
         if (typeof data === "string") {
-            return data;
+            return cleanMessage(data) ?? fallback;
         }
 
-        if (data?.detail) return data.detail;
-        if (data?.message) return data.message;
-        if (data?.error) return data.error;
-        if (data?.non_field_errors?.length) return data.non_field_errors[0];
+        const detail = cleanMessage(data?.detail);
+        if (detail) return detail;
+
+        const message = cleanMessage(data?.message);
+        if (message) return message;
+
+        const apiError = cleanMessage(data?.error);
+        if (apiError) return apiError;
+
+        const nonFieldError = cleanMessage(data?.non_field_errors?.[0]);
+        if (nonFieldError) return nonFieldError;
+
+        if (Array.isArray(data?.errors) && data.errors.length) {
+            return cleanMessage(data.errors[0]) ?? fallback;
+        }
 
         const firstFieldError = data?.errors
             ? Object.values(data.errors).find(Boolean)
             : null;
 
         if (Array.isArray(firstFieldError)) {
-            return firstFieldError[0] || fallback;
+            return cleanMessage(firstFieldError[0]) ?? fallback;
         }
 
-        if (typeof firstFieldError === "string") {
-            return firstFieldError;
-        }
+        const fieldError = cleanMessage(firstFieldError);
+        if (fieldError) return fieldError;
     }
 
     if (error instanceof Error) {
-        return error.message;
+        return cleanMessage(error.message) ?? fallback;
     }
 
     return fallback;
+};
+
+export const WALLET_ENDPOINTS = {
+    laborRelationships: "/api/wallets/labor-relationships/",
+    onboarding: "/api/wallets/onboarding/",
+} as const;
+
+export type LaborRelationship = {
+    id: string;
+    name: string;
+    description: string;
+};
+
+export type OnboardingPayload = {
+    gross_amount: number;
+    labor_relationship: string;
+    execution_day: number;
+};
+
+export type OnboardingResponse = AuthTokens & {
+    success: boolean;
+    message: string;
+    account: {
+        id: string;
+        name: string;
+        balance: string;
+    };
+    scheduled_transaction: {
+        id: string;
+        name: string;
+        gross_amount: string;
+        net_amount: string;
+        next_execution_date: string;
+    };
+};
+
+export const getLaborRelationships = async (): Promise<LaborRelationship[]> => {
+    const response = await api.get<LaborRelationship[]>(WALLET_ENDPOINTS.laborRelationships);
+    return response.data;
+};
+
+export const submitOnboarding = async (payload: OnboardingPayload): Promise<OnboardingResponse> => {
+    const response = await api.post<OnboardingResponse>(WALLET_ENDPOINTS.onboarding, payload);
+    const { data } = response;
+    const tokens = normalizeAuthTokens(data, { requireRefresh: true });
+    setAuthTokens({ ...tokens, user: data.user });
+    return data;
+};
+
+export const BUDGET_ENDPOINTS = {
+    monthly: "/api/wallets/budgets/monthly/",
+    replicate: "/api/wallets/budgets/monthly/replicate/",
+    annual: "/api/wallets/budgets/annual/",
+    expenses: (budgetId: string) => `/api/wallets/budgets/${budgetId}/expenses/`,
+    item: (budgetId: string, itemId: string) =>
+        `/api/wallets/budgets/${budgetId}/items/${itemId}/`,
+    movements: (budgetId: string, itemId: string) =>
+        `/api/wallets/budgets/${budgetId}/items/${itemId}/movements/`,
+    movement: (budgetId: string, movementId: string) =>
+        `/api/wallets/budgets/${budgetId}/movements/${movementId}/`,
+    close: (budgetId: string) => `/api/wallets/budgets/${budgetId}/close/`,
+    reopen: (budgetId: string) => `/api/wallets/budgets/${budgetId}/reopen/`,
+} as const;
+
+export const DEBT_ENDPOINTS = {
+    types: "/api/debts/types/",
+    preview: "/api/debts/preview/",
+    list: "/api/debts/",
+    detail: (debtId: string) => `/api/debts/${debtId}/`,
+    installments: (debtId: string) => `/api/debts/${debtId}/installments/`,
+    payments: (debtId: string) => `/api/debts/${debtId}/payments/`,
+    extraPaymentPreview: (debtId: string) => `/api/debts/${debtId}/extra-payment/preview/`,
+    extraPayment: (debtId: string) => `/api/debts/${debtId}/extra-payment/`,
+} as const;
+
+export type MoneyString = string;
+
+export type DebtType = {
+    id: string;
+    name: string;
+    description: string | null;
+    generates_schedule: boolean;
+};
+
+export type DebtInstallment = {
+    id: string;
+    installment_number: number;
+    due_date: string;
+    opening_balance: MoneyString;
+    principal_component: MoneyString;
+    interest_component: MoneyString;
+    fees_amount: MoneyString;
+    insurance_amount: MoneyString;
+    total_payment: MoneyString;
+    ending_balance: MoneyString;
+    paid_amount: MoneyString;
+    paid_date: string | null;
+    budget_line_item_id: string | null;
+};
+
+export type Debt = {
+    id: string;
+    debt_type: string;
+    debt_type_name: string;
+    status: string;
+    status_name: string;
+    name: string;
+    principal_amount: MoneyString;
+    current_balance: MoneyString;
+    annual_interest_rate: MoneyString;
+    tcea: MoneyString;
+    monthly_effective_rate: MoneyString;
+    installment_amount: MoneyString;
+    total_installments: number;
+    disbursement_date: string;
+    first_payment_date: string | null;
+    generate_schedule: boolean;
+    insurance_annual_rate: MoneyString;
+    fee_amount: MoneyString;
+    costs_estimated: boolean;
+    schedule_generated_at: string | null;
+    installments_count: number;
+    paid_installments_count: number;
+    next_installment: DebtInstallment | null;
+    created_at: string;
+    updated_at: string;
+};
+
+export type DebtCreatePayload = {
+    debt_type: string;
+    name: string;
+    principal_amount: number | string;
+    annual_interest_rate?: number | string;
+    installment_amount?: number | string;
+    insurance_annual_rate?: number | string;
+    fee_amount?: number | string;
+    total_installments?: number | string;
+    disbursement_date: string;
+    first_payment_date?: string | null;
+    generate_schedule?: boolean;
+};
+
+export type DebtPayment = {
+    id: string;
+    debt: string;
+    installment: string | null;
+    amount: MoneyString;
+    principal_amount: MoneyString;
+    interest_amount: MoneyString;
+    payment_date: string;
+    payment_kind: "regular" | "extra_principal";
+    avoided_interest: MoneyString;
+    months_saved: number;
+    previous_end_date: string | null;
+    projected_end_date: string | null;
+    strategy_applied: string | null;
+    notes: string | null;
+    created_at: string;
+};
+
+export type DebtPaymentPayload = {
+    installment?: string | null;
+    amount: number | string;
+    payment_date: string;
+    strategy_applied?: string | null;
+    notes?: string | null;
+    budget_allocation?: string | null;
+};
+
+export type DebtListResponse = {
+    success: boolean;
+    results: Debt[];
+};
+
+export type DebtCreateResponse = {
+    success: boolean;
+    message: string;
+    debt: Debt;
+    installments: DebtInstallment[];
+};
+
+export type DebtPaymentResponse = {
+    success: boolean;
+    message: string;
+    payment: DebtPayment;
+    debt: Debt;
+};
+
+export type DebtSchedulePreviewPayload = {
+    principal_amount: number | string;
+    annual_interest_rate?: number | string;
+    installment_amount?: number | string | null;
+    insurance_annual_rate?: number | string;
+    fee_amount?: number | string;
+    total_installments: number | string;
+    disbursement_date: string;
+    first_payment_date: string;
+};
+
+export type DebtSchedulePreviewItem = {
+    installment_number: number;
+    due_date: string;
+    days: number;
+    opening_balance: MoneyString;
+    principal_component: MoneyString;
+    interest_component: MoneyString;
+    insurance_amount: MoneyString;
+    fees_amount: MoneyString;
+    total_payment: MoneyString;
+    ending_balance: MoneyString;
+};
+
+export type DebtSchedulePreviewResponse = {
+    success: boolean;
+    monthly_effective_rate: MoneyString;
+    installment_amount: MoneyString;
+    tcea: MoneyString;
+    installments: DebtSchedulePreviewItem[];
+};
+
+export type BudgetAmountSummary = {
+    planned: MoneyString;
+    actual: MoneyString;
+    difference: MoneyString;
+};
+
+export type BudgetLineItem = {
+    id: string;
+    section: string;
+    section_name: string;
+    name: string;
+    description: string | null;
+    category: string | null;
+    category_name: string | null;
+    planned_amount: MoneyString;
+    manual_actual_amount: MoneyString;
+    expense_record_amount: MoneyString;
+    actual_amount: MoneyString;
+    difference: MoneyString;
+    due_date: string | null;
+    priority: "low" | "medium" | "high";
+    priority_label: string;
+    reminder_enabled: boolean;
+    reminder_days_before: number;
+    order: number;
+    source_scheduled_transaction: string | null;
+    is_fixed_income: boolean;
+    movements: BudgetMovement[];
+};
+
+export type BudgetMovement = {
+    id: string;
+    source: "budget_movement" | "debt_payment";
+    kind: string;
+    amount: MoneyString;
+    date: string;
+    description: string | null;
+    editable: boolean;
+};
+
+export type BudgetAlert = {
+    key: string;
+    severity: "danger" | "warning" | "positive";
+    title: string;
+    message: string;
+    item_id: string | null;
+};
+
+export type BudgetDebtAdvice = {
+    strategy: "avalanche" | "snowball" | "liquidity" | "mixed";
+    available_real: MoneyString;
+    minimum_reserve: MoneyString;
+    capacity: MoneyString;
+    recommendation: null | {
+        debt_id: string;
+        debt_name: string;
+        amount: MoneyString;
+        avoided_interest: MoneyString;
+        months_saved: number;
+        projected_end_date: string;
+    };
+};
+
+export type BudgetSection = {
+    id: string;
+    key: string;
+    label: string;
+    is_income: boolean;
+    include_in_net_income: boolean;
+    allows_expense_records: boolean;
+    planned_total: MoneyString;
+    actual_total: MoneyString;
+    difference: MoneyString;
+    items: BudgetLineItem[];
+};
+
+export type BudgetSummary = {
+    sections: Array<BudgetAmountSummary & {
+        id: string;
+        key: string;
+        label: string;
+    }>;
+    total_income?: BudgetAmountSummary;
+    total_outflow?: BudgetAmountSummary;
+    balance?: BudgetAmountSummary;
+    net_income?: BudgetAmountSummary;
+};
+
+export type MonthlyBudget = {
+    id: string;
+    year: number;
+    month: number;
+    month_name: string;
+    title: string | null;
+    notes: string | null;
+    minimum_liquidity_reserve: MoneyString;
+    debt_payment_strategy: "avalanche" | "snowball" | "liquidity" | "mixed";
+    lifecycle_status: "open" | "closed" | "reopened";
+    is_closed: boolean;
+    closed_at: string | null;
+    closing_summary: Record<string, string> | null;
+    opening_balance: MoneyString;
+    alerts: BudgetAlert[];
+    debt_advice: BudgetDebtAdvice;
+    allocations: Array<{
+        id: string;
+        destination: "opening_balance" | "saving" | "debt_advance";
+        amount: MoneyString;
+        debt: string | null;
+        target_budget: string | null;
+        payment_date: string | null;
+        is_applied: boolean;
+    }>;
+    sections: BudgetSection[];
+    cash_flow_summary: BudgetSummary & {
+        total_income: BudgetAmountSummary;
+        total_outflow: BudgetAmountSummary;
+        balance: BudgetAmountSummary;
+        available: { projected: MoneyString; real: MoneyString };
+    };
+    financial_summary: BudgetSummary & {
+        net_income: BudgetAmountSummary;
+    };
+};
+
+export type MonthlyBudgetResponse = {
+    success: boolean;
+    message?: string;
+    budget: MonthlyBudget;
+};
+
+export type BudgetLineItemWrite = {
+    id?: string;
+    section?: string;
+    name?: string;
+    description?: string | null;
+    category?: string | null;
+    planned_amount?: number | string;
+    actual_amount?: number | string;
+    due_date?: string | null;
+    priority?: "low" | "medium" | "high";
+    reminder_enabled?: boolean;
+    reminder_days_before?: number;
+    order?: number;
+};
+
+export type MonthlyBudgetSavePayload = {
+    year: number;
+    month: number;
+    title?: string | null;
+    notes?: string | null;
+    minimum_liquidity_reserve?: number | string;
+    debt_payment_strategy?: "avalanche" | "snowball" | "liquidity" | "mixed";
+    items?: BudgetLineItemWrite[];
+};
+
+export type MonthlyBudgetReplicatePayload = {
+    source_year: number;
+    source_month: number;
+    target_year: number;
+    target_months: number[];
+    copy_planned_amounts?: boolean;
+    copy_categories?: boolean;
+    copy_due_dates?: boolean;
+    copy_advisor_settings?: boolean;
+};
+
+export type MonthlyBudgetReplicateResponse = {
+    success: boolean;
+    message?: string;
+    result: {
+        source: {
+            year: number;
+            month: number;
+            month_name: string;
+        };
+        target_year: number;
+        months: Array<{
+            month: number;
+            month_name: string;
+            created: number;
+            updated: number;
+            skipped_source: boolean;
+        }>;
+        totals: {
+            created: number;
+            updated: number;
+            skipped: number;
+        };
+        replicated_items: number;
+    };
+};
+
+export type AnnualBudgetMonth = {
+    month: number;
+    month_name: string;
+    budget_id: string | null;
+    income: BudgetAmountSummary;
+    cash_balance: BudgetAmountSummary;
+    net_income: BudgetAmountSummary;
+    lifecycle_status: "open" | "closed" | "reopened" | null;
+    health_tone: "current" | "future" | "deficit" | "adjusted" | "healthy";
+};
+
+export type AnnualBudget = {
+    year: number;
+    months: AnnualBudgetMonth[];
+    totals: {
+        income: BudgetAmountSummary;
+        cash_balance: BudgetAmountSummary;
+        net_income: BudgetAmountSummary;
+    };
+};
+
+export type AnnualBudgetResponse = {
+    success: boolean;
+    annual_budget: AnnualBudget;
+};
+
+export type BudgetExpenseRecord = {
+    id: string;
+    line_item: string;
+    category_name: string;
+    section: string;
+    section_name: string;
+    date: string;
+    description: string | null;
+    amount: MoneyString;
+    created_at: string;
+    updated_at: string;
+};
+
+export type BudgetExpensePayload = {
+    line_item: string;
+    date: string;
+    description?: string | null;
+    amount: number | string;
+};
+
+export type BudgetExpenseResponse = {
+    success: boolean;
+    message: string;
+    expense: BudgetExpenseRecord;
+    budget: MonthlyBudget;
+};
+
+export type BudgetMovementPayload = {
+    amount: number | string;
+    date: string;
+    description?: string | null;
+};
+
+export type BudgetMovementResponse = {
+    success: boolean;
+    message?: string;
+    movement?: BudgetMovement;
+    budget: MonthlyBudget;
+};
+
+export type BudgetCloseAllocation = {
+    destination: "opening_balance" | "saving" | "debt_advance";
+    amount: number | string;
+    debt?: string | null;
+};
+
+export const getMonthlyBudget = async (year: number, month: number): Promise<MonthlyBudget> => {
+    const response = await api.get<MonthlyBudgetResponse>(BUDGET_ENDPOINTS.monthly, {
+        params: { year, month },
+    });
+    return response.data.budget;
+};
+
+export const saveMonthlyBudget = async (
+    payload: MonthlyBudgetSavePayload,
+): Promise<MonthlyBudgetResponse> => {
+    const response = await api.post<MonthlyBudgetResponse>(BUDGET_ENDPOINTS.monthly, payload);
+    return response.data;
+};
+
+export const replicateMonthlyBudget = async (
+    payload: MonthlyBudgetReplicatePayload,
+): Promise<MonthlyBudgetReplicateResponse> => {
+    const response = await api.post<MonthlyBudgetReplicateResponse>(
+        BUDGET_ENDPOINTS.replicate,
+        payload,
+    );
+    return response.data;
+};
+
+export const getAnnualBudget = async (year: number): Promise<AnnualBudget> => {
+    const response = await api.get<AnnualBudgetResponse>(BUDGET_ENDPOINTS.annual, {
+        params: { year },
+    });
+    return response.data.annual_budget;
+};
+
+export const getBudgetExpenses = async (budgetId: string): Promise<BudgetExpenseRecord[]> => {
+    const response = await api.get<BudgetExpenseRecord[]>(BUDGET_ENDPOINTS.expenses(budgetId));
+    return response.data;
+};
+
+export const createBudgetExpense = async (
+    budgetId: string,
+    payload: BudgetExpensePayload,
+): Promise<BudgetExpenseResponse> => {
+    const response = await api.post<BudgetExpenseResponse>(BUDGET_ENDPOINTS.expenses(budgetId), payload);
+    return response.data;
+};
+
+export const createBudgetMovement = async (
+    budgetId: string,
+    itemId: string,
+    payload: BudgetMovementPayload,
+): Promise<BudgetMovementResponse> => {
+    const response = await api.post<BudgetMovementResponse>(
+        BUDGET_ENDPOINTS.movements(budgetId, itemId),
+        payload,
+    );
+    return response.data;
+};
+
+export const deleteBudgetMovement = async (
+    budgetId: string,
+    movementId: string,
+): Promise<BudgetMovementResponse> => {
+    const response = await api.delete<BudgetMovementResponse>(
+        BUDGET_ENDPOINTS.movement(budgetId, movementId),
+    );
+    return response.data;
+};
+
+export const closeMonthlyBudget = async (
+    budgetId: string,
+    allocations: BudgetCloseAllocation[],
+): Promise<MonthlyBudgetResponse> => {
+    const response = await api.post<MonthlyBudgetResponse>(
+        BUDGET_ENDPOINTS.close(budgetId),
+        { allocations },
+    );
+    return response.data;
+};
+
+export const reopenMonthlyBudget = async (budgetId: string): Promise<MonthlyBudgetResponse> => {
+    const response = await api.post<MonthlyBudgetResponse>(
+        BUDGET_ENDPOINTS.reopen(budgetId),
+        { confirmation: true },
+    );
+    return response.data;
+};
+
+export const deleteBudgetLineItem = async (
+    budgetId: string,
+    itemId: string,
+): Promise<MonthlyBudgetResponse> => {
+    const response = await api.delete<MonthlyBudgetResponse>(
+        BUDGET_ENDPOINTS.item(budgetId, itemId),
+    );
+    return response.data;
+};
+
+export const getDebtTypes = async (): Promise<DebtType[]> => {
+    const response = await api.get<DebtType[]>(DEBT_ENDPOINTS.types);
+    return response.data;
+};
+
+export const getDebts = async (): Promise<Debt[]> => {
+    const response = await api.get<DebtListResponse>(DEBT_ENDPOINTS.list);
+    return response.data.results;
+};
+
+export const getDebt = async (debtId: string): Promise<Debt> => {
+    const response = await api.get<Debt>(DEBT_ENDPOINTS.detail(debtId));
+    return response.data;
+};
+
+export const createDebt = async (payload: DebtCreatePayload): Promise<DebtCreateResponse> => {
+    const response = await api.post<DebtCreateResponse>(DEBT_ENDPOINTS.list, payload);
+    return response.data;
+};
+
+export const previewDebtSchedule = async (
+    payload: DebtSchedulePreviewPayload,
+): Promise<DebtSchedulePreviewResponse> => {
+    const response = await api.post<DebtSchedulePreviewResponse>(DEBT_ENDPOINTS.preview, payload);
+    return response.data;
+};
+
+export const getDebtInstallments = async (debtId: string): Promise<DebtInstallment[]> => {
+    const response = await api.get<DebtInstallment[]>(DEBT_ENDPOINTS.installments(debtId));
+    return response.data;
+};
+
+export const createDebtPayment = async (
+    debtId: string,
+    payload: DebtPaymentPayload,
+): Promise<DebtPaymentResponse> => {
+    const response = await api.post<DebtPaymentResponse>(DEBT_ENDPOINTS.payments(debtId), payload);
+    return response.data;
+};
+
+export type DebtExtraPaymentPreviewResponse = {
+    success: boolean;
+    preview: {
+        amount: MoneyString;
+        avoided_interest: MoneyString;
+        months_saved: number;
+        previous_end_date: string;
+        projected_end_date: string;
+        remaining_installments: number;
+    };
+};
+
+export const previewDebtExtraPayment = async (
+    debtId: string,
+    payload: Omit<DebtPaymentPayload, "installment">,
+): Promise<DebtExtraPaymentPreviewResponse> => {
+    const response = await api.post<DebtExtraPaymentPreviewResponse>(
+        DEBT_ENDPOINTS.extraPaymentPreview(debtId),
+        payload,
+    );
+    return response.data;
+};
+
+export const createDebtExtraPayment = async (
+    debtId: string,
+    payload: Omit<DebtPaymentPayload, "installment">,
+): Promise<DebtCreateResponse & { payment: DebtPayment }> => {
+    const response = await api.post<DebtCreateResponse & { payment: DebtPayment }>(
+        DEBT_ENDPOINTS.extraPayment(debtId),
+        payload,
+    );
+    return response.data;
 };
 
 export default api;

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import api from "../utils/api";
+import { useToast } from "../components/Toast/useToast";
 
 const summaryCards = [
   { label: "Balance total", value: "$24,850", accent: "positive" },
@@ -19,14 +20,35 @@ type profile = {
 
 function Home() {
   const [profile, setProfile] = useState<profile | null>(null);
-  const getData = async (): Promise<void> => {
-    const { data } = await api.get<profile>("/api/profile/");
-    setProfile(data);
-  };
+  const { show } = useToast();
 
   useEffect(() => {
-    getData();
-  }, []);
+    let active = true;
+
+    async function loadProfile() {
+      try {
+        const { data } = await api.get<profile>("/api/profile/");
+        if (active) {
+          setProfile(data);
+        }
+      } catch {
+        if (active) {
+          show({
+            title: "Error de conexión",
+            message: "No se pudo cargar el perfil del usuario. Inténtalo de nuevo más tarde.",
+            type: "error",
+            duration: 5000,
+          });
+        }
+      }
+    }
+
+    loadProfile();
+
+    return () => {
+      active = false;
+    };
+  }, [show]);
   return (
     <div className="home-page">
       <section className="home-hero" aria-labelledby="home-title">

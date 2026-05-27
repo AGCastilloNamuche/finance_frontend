@@ -1,16 +1,29 @@
 @import "tailwindcss";
 
 :root {
-  --text: #4d5662;
-  --text-muted: #667085;
-  --text-strong: #101828;
-  --bg: #f5f7fb;
+  --text: #3e4a5b;
+  --text-muted: #627289;
+  --text-strong: #02204e; /* Azul Marino Rédito */
+  --bg: #f4f7f6;          /* Gris claro verdoso suave */
   --surface: #ffffff;
   --surface-soft: #fbfcfe;
-  --border: #d9e0ea;
-  --accent: #1769aa;
-  --accent-soft: rgba(23, 105, 170, 0.16);
-  --shadow: 0 14px 38px rgba(16, 24, 40, 0.08);
+  --border: #d2dcd9;      /* Borde con matiz verde-gris */
+  --accent: #02a58f;      /* Verde Turquesa Rédito */
+  --accent-soft: rgba(2, 165, 143, 0.12);
+  --shadow: 0 14px 38px rgba(2, 32, 78, 0.05);
+  --modern-bg: #f6f7f8;
+  --modern-surface: rgba(255, 255, 255, 0.92);
+  --modern-surface-solid: #ffffff;
+  --modern-surface-soft: #fbfbfc;
+  --modern-text: #0c111d;
+  --modern-muted: #697080;
+  --modern-border: rgba(17, 24, 39, 0.08);
+  --modern-blue: #0f7ee8;
+  --modern-blue-soft: rgba(15, 126, 232, 0.1);
+  --modern-blue-shadow: 0 16px 34px rgba(15, 126, 232, 0.24);
+  --modern-card-shadow: 0 20px 48px rgba(15, 23, 42, 0.06);
+  --modern-track: #e7e9ed;
+  --modern-footer: #fbfbfc;
 
   color: var(--text);
   background: var(--bg);
@@ -23,7 +36,65 @@
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+  transition: background-color 0.25s ease, color 0.25s ease, border-color 0.25s ease;
 }
+
+/* Modo oscuro explícito por clase */
+.dark {
+  --text: #e2e8f0;
+  --text-muted: #94a3b8;
+  --text-strong: #f8fafc;
+  --bg: #0f0f0f;          /* Fondo gris oscuro corporativo */
+  --surface: #1e1e21;     /* Superficie gris oscuro más profunda */
+  --surface-soft: #27272a;
+  --border: #3a3a3c;
+  --accent: #00d2c4;      /* Turquesa vibrante */
+  --accent-soft: rgba(0, 210, 196, 0.16);
+  --shadow: 0 14px 38px rgba(0, 0, 0, 0.45);
+  --modern-bg: #0f0f0f;
+  --modern-surface: rgba(30, 30, 33, 0.94);
+  --modern-surface-solid: #1e1e21;
+  --modern-surface-soft: #27272a;
+  --modern-text: #f8fafc;
+  --modern-muted: #94a3b8;
+  --modern-border: rgba(255, 255, 255, 0.08);
+  --modern-blue: #38bdf8;
+  --modern-blue-soft: rgba(56, 189, 248, 0.16);
+  --modern-blue-shadow: 0 16px 34px rgba(56, 189, 248, 0.18);
+  --modern-card-shadow: 0 20px 48px rgba(0, 0, 0, 0.4);
+  --modern-track: #3a3a3c;
+  --modern-footer: #18181a;
+}
+
+/* Modo oscuro automático por sistema */
+@media (prefers-color-scheme: dark) {
+  html:not(.light) {
+    --text: #e2e8f0;
+    --text-muted: #94a3b8;
+    --text-strong: #f8fafc;
+    --bg: #0f0f0f;
+    --surface: #1e1e21;
+    --surface-soft: #27272a;
+    --border: #3a3a3c;
+    --accent: #00d2c4;
+    --accent-soft: rgba(0, 210, 196, 0.16);
+    --shadow: 0 14px 38px rgba(0, 0, 0, 0.45);
+    --modern-bg: #0f0f0f;
+    --modern-surface: rgba(30, 30, 33, 0.94);
+    --modern-surface-solid: #1e1e21;
+    --modern-surface-soft: #27272a;
+    --modern-text: #f8fafc;
+    --modern-muted: #94a3b8;
+    --modern-border: rgba(255, 255, 255, 0.08);
+    --modern-blue: #38bdf8;
+    --modern-blue-soft: rgba(56, 189, 248, 0.16);
+    --modern-blue-shadow: 0 16px 34px rgba(56, 189, 248, 0.18);
+    --modern-card-shadow: 0 20px 48px rgba(0, 0, 0, 0.4);
+    --modern-track: #3a3a3c;
+    --modern-footer: #18181a;
+  }
+}
+
 
 * {
   box-sizing: border-box;
@@ -36,7 +107,9 @@ body {
 }
 
 button,
-input {
+input,
+select,
+textarea {
   font: inherit;
 }
 
@@ -63,6 +136,7 @@ h2 {
 a {
   font-weight: 700;
 }
+
 
 @media (max-width: 760px) {
   h1 {

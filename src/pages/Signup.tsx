@@ -1,6 +1,14 @@
 import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import AuthInput from "../components/AuthInput";
+import AuthShell from "../components/AuthShell";
+import GoogleAuthButton from "../components/GoogleAuthButton";
 import { getApiErrorMessage, signup } from "../utils/api";
+import { useToast } from "../components/Toast/useToast";
+import {
+  getEmailFieldError,
+  getRequiredFieldError,
+} from "../utils/formValidation";
 
 type SignupForm = {
   first_name: string;
@@ -11,8 +19,20 @@ type SignupForm = {
   password: string;
 };
 
+type SignupField = keyof SignupForm;
+
+const initialTouchedFields: Record<SignupField, boolean> = {
+  address: false,
+  email: false,
+  first_name: false,
+  last_name: false,
+  password: false,
+  phone: false,
+};
+
 function Signup() {
   const navigate = useNavigate();
+  const { show } = useToast();
   const [form, setForm] = useState<SignupForm>({
     first_name: "",
     last_name: "",
@@ -21,132 +41,200 @@ function Signup() {
     address: "",
     password: "",
   });
-  const [errorMessage, setErrorMessage] = useState("");
+  const [touchedFields, setTouchedFields] = useState(initialTouchedFields);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const fieldErrors: Record<SignupField, string> = {
+    address: getRequiredFieldError(form.address),
+    email: getEmailFieldError(form.email),
+    first_name: getRequiredFieldError(form.first_name),
+    last_name: getRequiredFieldError(form.last_name),
+    password: getRequiredFieldError(form.password),
+    phone: getRequiredFieldError(form.phone),
+  };
+
+  const getVisibleError = (field: SignupField) =>
+    touchedFields[field] ? fieldErrors[field] : "";
+
+  const markFieldAsTouched = (field: SignupField) => {
+    setTouchedFields((currentFields) => ({
+      ...currentFields,
+      [field]: true,
+    }));
+  };
+
+  const handleFieldChange = (field: SignupField, value: string) => {
+    setForm((currentForm) => ({
+      ...currentForm,
+      [field]: value,
+    }));
+  };
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    setErrorMessage("");
+    setTouchedFields({
+      address: true,
+      email: true,
+      first_name: true,
+      last_name: true,
+      password: true,
+      phone: true,
+    });
+
+    if (Object.values(fieldErrors).some(Boolean)) {
+      return;
+    }
+
     setIsSubmitting(true);
 
     try {
       await signup(form);
+      
+      show({
+        title: "Cuenta creada con éxito",
+        message: `¡Bienvenido a Rédito, ${form.first_name}! Se ha creado tu cuenta correctamente.`,
+        type: "success",
+        icon: "success",
+        duration: 4000,
+        actions: [
+          {
+            label: "Entendido",
+            variant: "link"
+          }
+        ]
+      });
+
       navigate("/home", { replace: true });
     } catch (error) {
-      setErrorMessage(getApiErrorMessage(error, "No pudimos crear la cuenta."));
+      const errorMsg = getApiErrorMessage(error, "No pudimos crear la cuenta.");
+
+      show({
+        title: "Error de registro",
+        message: errorMsg,
+        type: "error",
+        duration: 5000,
+      });
     } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <section className="auth-panel" aria-labelledby="signup-title">
-      <div className="brand-block">
-        <p className="eyebrow">Finance App</p>
-        <h1 id="signup-title">Crear cuenta</h1>
-        <p className="page-copy">
-          Registra tus datos para comenzar a organizar tus finanzas.
-        </p>
-      </div>
+    <AuthShell
+      titleId="signup-title"
+      title="Crear cuenta"
+      description="Empieza tu presupuesto personal con una cuenta lista para ordenar ingresos, gastos y objetivos de ahorro."
+      story="Crea tu espacio financiero y convierte tus hábitos en información clara. La app te acompaña para cuidar cada pago, cada meta y cada decisión."
+      storyAuthor="Nuevo presupuesto"
+      storyRole="Tu plan financiero desde el primer día"
+      footer={
+        <>
+          ¿Ya tienes cuenta? <Link to="/login">Iniciar sesión</Link>
+        </>
+      }
+    >
+      <form className="auth-form signup-form" onSubmit={handleSubmit} noValidate>
+        <GoogleAuthButton>Registrarme con Google</GoogleAuthButton>
 
-      <form className="auth-form" onSubmit={handleSubmit}>
-        <label htmlFor="signup-first-name">Nombre</label>
-        <input
-          id="signup-first-name"
-          name="first_name"
-          type="text"
-          autoComplete="first_name"
-          value={form.first_name}
-          onChange={(event) =>
-            setForm((currentForm) => ({
-              ...currentForm,
-              first_name: event.target.value,
-            }))
-          }
-          required
-        />
+        <div className="auth-divider" aria-hidden="true">
+          <span>O</span>
+        </div>
 
-        <label htmlFor="signup-last-name">Apellido</label>
-        <input
-          id="signup-last-name"
-          name="last_name"
-          type="text"
-          autoComplete="last_name"
-          value={form.last_name}
-          onChange={(event) =>
-            setForm((currentForm) => ({
-              ...currentForm,
-              last_name: event.target.value,
-            }))
-          }
-          required
-        />
+        <div className="auth-field-grid">
+          <AuthInput
+            id="signup-first-name"
+            name="first_name"
+            label="Nombre"
+            type="text"
+            autoComplete="given-name"
+            placeholder="Tu nombre"
+            value={form.first_name}
+            error={getVisibleError("first_name")}
+            onBlur={() => markFieldAsTouched("first_name")}
+            onFocus={() => markFieldAsTouched("first_name")}
+            onChange={(event) =>
+              handleFieldChange("first_name", event.target.value)
+            }
+          />
 
-        <label htmlFor="signup-phone">Telefono</label>
-        <input
-          id="signup-phone"
-          name="phone"
-          type="text"
-          autoComplete="phone"
-          value={form.phone}
-          onChange={(event) =>
-            setForm((currentForm) => ({
-              ...currentForm,
-              phone: event.target.value,
-            }))
-          }
-          required
-        />
+          <AuthInput
+            id="signup-last-name"
+            name="last_name"
+            label="Apellido"
+            type="text"
+            autoComplete="family-name"
+            placeholder="Tu apellido"
+            value={form.last_name}
+            error={getVisibleError("last_name")}
+            onBlur={() => markFieldAsTouched("last_name")}
+            onFocus={() => markFieldAsTouched("last_name")}
+            onChange={(event) =>
+              handleFieldChange("last_name", event.target.value)
+            }
+          />
+        </div>
 
-        <label htmlFor="signup-address">Direccion</label>
-        <input
-          id="signup-address"
-          name="address"
-          type="text"
-          autoComplete="address"
-          value={form.address}
-          onChange={(event) =>
-            setForm((currentForm) => ({
-              ...currentForm,
-              address: event.target.value,
-            }))
-          }
-          required
-        />
+        <div className="auth-field-grid">
+          <AuthInput
+            id="signup-phone"
+            name="phone"
+            label="Teléfono"
+            type="tel"
+            autoComplete="tel"
+            placeholder="Número de contacto"
+            value={form.phone}
+            error={getVisibleError("phone")}
+            onBlur={() => markFieldAsTouched("phone")}
+            onFocus={() => markFieldAsTouched("phone")}
+            onChange={(event) => handleFieldChange("phone", event.target.value)}
+          />
 
-        <label htmlFor="signup-email">Correo electrónico</label>
-        <input
+          <AuthInput
+            id="signup-address"
+            name="address"
+            label="Dirección"
+            type="text"
+            autoComplete="street-address"
+            placeholder="Ciudad o dirección"
+            value={form.address}
+            error={getVisibleError("address")}
+            onBlur={() => markFieldAsTouched("address")}
+            onFocus={() => markFieldAsTouched("address")}
+            onChange={(event) =>
+              handleFieldChange("address", event.target.value)
+            }
+          />
+        </div>
+
+        <AuthInput
           id="signup-email"
           name="email"
+          label="Correo electrónico"
           type="email"
           autoComplete="email"
+          placeholder="hola@correo.com"
           value={form.email}
-          onChange={(event) =>
-            setForm((currentForm) => ({
-              ...currentForm,
-              email: event.target.value,
-            }))
-          }
-          required
+          error={getVisibleError("email")}
+          onBlur={() => markFieldAsTouched("email")}
+          onFocus={() => markFieldAsTouched("email")}
+          onChange={(event) => handleFieldChange("email", event.target.value)}
         />
 
-        <label htmlFor="signup-password">Contraseña</label>
-        <input
+        <AuthInput
           id="signup-password"
           name="password"
+          label="Contraseña"
           type="password"
           autoComplete="new-password"
+          placeholder="Crea una contraseña"
           value={form.password}
-          onChange={(event) =>
-            setForm((currentForm) => ({
-              ...currentForm,
-              password: event.target.value,
-            }))
-          }
-          required
+          error={getVisibleError("password")}
+          onBlur={() => markFieldAsTouched("password")}
+          onFocus={() => markFieldAsTouched("password")}
+          onChange={(event) => handleFieldChange("password", event.target.value)}
         />
 
-        {errorMessage ? <p className="form-error">{errorMessage}</p> : null}
+
 
         <button
           className="primary-action"
@@ -156,11 +244,7 @@ function Signup() {
           {isSubmitting ? "Registrando..." : "Registrarme"}
         </button>
       </form>
-
-      <p className="switch-copy">
-        ¿Ya tienes cuenta? <Link to="/login">Iniciar sesión</Link>
-      </p>
-    </section>
+    </AuthShell>
   );
 }
 
