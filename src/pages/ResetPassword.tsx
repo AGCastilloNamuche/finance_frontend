@@ -4,16 +4,18 @@ import AuthInput from "../components/AuthInput";
 import AuthShell from "../components/AuthShell";
 import { getEmailFieldError } from "../utils/formValidation";
 import { useToast } from "../components/Toast/useToast";
+import { getApiErrorMessage, requestPasswordReset } from "../utils/api";
 
 function ResetPassword() {
   const navigate = useNavigate();
   const { show } = useToast();
   const [email, setEmail] = useState("");
   const [isEmailTouched, setIsEmailTouched] = useState(false);
+  const [isSubmitting, setIsSubmitting] = useState(false);
   const emailError = getEmailFieldError(email);
   const visibleEmailError = isEmailTouched ? emailError : "";
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     setIsEmailTouched(true);
 
@@ -21,28 +23,42 @@ function ResetPassword() {
       return;
     }
 
-    show({
-      title: "Correo de recuperación",
-      message: "Se han enviado las instrucciones de recuperación a tu dirección de correo.",
-      type: "success",
-      icon: "success",
-      duration: 5000,
-    });
+    setIsSubmitting(true);
 
-    navigate("/login");
+    try {
+      await requestPasswordReset(email);
+      show({
+        title: "Revisa tu correo",
+        message: "Si el correo está registrado, recibirás un enlace seguro para crear una nueva contraseña.",
+        type: "success",
+        icon: "success",
+        duration: 6000,
+      });
+      navigate("/login");
+    } catch (error) {
+      show({
+        title: "No pudimos enviar el enlace",
+        message: getApiErrorMessage(error, "Inténtalo nuevamente en unos minutos."),
+        type: "error",
+        duration: 5000,
+      });
+    } finally {
+      setIsSubmitting(false);
+    }
   };
 
   return (
     <AuthShell
+      variant="reset"
       titleId="reset-title"
-      title="Restablecer contraseña"
-      description="Recupera el acceso para seguir cuidando tu presupuesto, tus pagos y tus metas de ahorro."
-      story="Tus finanzas necesitan continuidad. Restablece tu acceso y vuelve a ver que hace la app por ti: ordenar, alertar y simplificar tu dinero."
-      storyAuthor="Acceso protegido"
-      storyRole="Cuidado de tus datos financieros"
+      title="Recupera el acceso a tu cuenta"
+      description="Escribe el correo con el que te registraste. Te enviaremos un enlace seguro para crear una nueva contraseña."
+      story="Tu información financiera sigue protegida."
+      storyAuthor="Recuperación segura"
+      storyRole="El enlace de recuperación es personal y temporal. Si no solicitaste el cambio, puedes ignorar el mensaje."
       footer={
         <>
-          ¿Recordaste tu contraseña? <Link to="/login">Volver al login</Link>
+          ¿Recordaste tu contraseña? <Link to="/login">Volver a iniciar sesión</Link>
         </>
       }
     >
@@ -61,8 +77,8 @@ function ResetPassword() {
           onChange={(event) => setEmail(event.target.value)}
         />
 
-        <button className="primary-action" type="submit">
-          Enviar instrucciones
+        <button className="primary-action" type="submit" disabled={isSubmitting}>
+          {isSubmitting ? "Enviando enlace..." : "Enviar enlace de recuperación"}
         </button>
       </form>
     </AuthShell>

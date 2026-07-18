@@ -7,55 +7,56 @@ import {
   useRef,
   useState,
 } from "react";
-import { Link } from "react-router-dom";
+import { Link, useLocation } from "react-router-dom";
 import {
-  closeMonthlyBudget,
   createDebt,
-  createBudgetMovement,
-  deleteBudgetMovement,
-  deleteBudgetLineItem,
-  getAnnualBudget,
   getApiErrorMessage,
-  getDebtInstallments,
   getDebtTypes,
   getDebts,
-  getMonthlyBudget,
   previewDebtSchedule,
+  previewDebtExtraPayment,
+  type Debt,
+  type DebtExtraPaymentPreviewResponse,
+  type DebtSchedulePreviewResponse,
+  type DebtType,
+} from "../utils/api";
+import {
+  closeMonthlyBudget,
+  deleteBudgetMovement,
+  deleteBudgetLineItem,
+  getMonthlyBudget,
+  registerBudgetMovement,
   replicateMonthlyBudget,
   reopenMonthlyBudget,
   saveMonthlyBudget,
-  type AnnualBudget,
+} from "../utils/budgetApi";
+import {
+  type BudgetModal,
   type BudgetLineItem,
   type BudgetSection,
-  type Debt,
-  type DebtInstallment,
-  type DebtSchedulePreviewResponse,
-  type DebtType,
-  type MonthlyBudget as MonthlyBudgetData,
-} from "../utils/api";
-import {
-  buildMonthlyDebtRecommendation,
-  DEBT_STRATEGY_DESCRIPTIONS,
-  DEBT_STRATEGY_LABELS,
+  type CreditSimulationForm,
   type DebtPaymentStrategy,
-} from "../utils/debtRecommendation";
+  type MovementForm,
+  type MovementTarget,
+  type MonthlyBudget as MonthlyBudgetData,
+  type ReplicateBudgetForm,
+  type BudgetAmountBehavior,
+} from "../types/budget.types";
 import ConfirmDialog from "../components/ConfirmDialog";
-import TablerIcon, { type TablerIconName } from "../components/TablerIcon";
+import TablerIcon from "../components/TablerIcon";
 import { useToast } from "../components/Toast/useToast";
+import { useMonthlyBudget } from "../hooks/useMonthlyBudget";
+import BudgetHeader from "../components/budget/BudgetHeader";
+import BudgetTabs from "../components/budget/BudgetTabs";
+// Deleted BudgetAlerts import
+import BudgetSummaryCards from "../components/budget/BudgetSummaryCards";
+import BudgetCreditCapacity from "../components/budget/BudgetCreditCapacity";
+import BudgetCardView from "../components/budget/BudgetCardView";
+import BudgetAnnualView from "../components/budget/BudgetAnnualView";
+import BudgetMovementModal from "../components/budget/BudgetMovementModal";
+import CreditSimulationModal from "../components/budget/CreditSimulationModal";
 
-type BudgetView = "board" | "list" | "annual";
-type BudgetModal = "new-line" | "replicate" | "close" | null;
-
-type ItemDraft = {
-  name: string;
-  description: string;
-  planned_amount: string;
-  actual_amount: string;
-  due_date: string;
-  order: number;
-};
-
-type EditableItemField = "name" | "planned_amount" | "actual_amount" | "due_date";
+type BudgetView = "board" | "annual";
 
 type NewItemForm = {
   section: string;
@@ -67,11 +68,13 @@ type NewItemForm = {
   priority: "low" | "medium" | "high";
   reminder_enabled: boolean;
   reminder_days_before: string;
+  amount_behavior: BudgetAmountBehavior;
 };
 
 type DebtBudgetForm = {
   debt_type: string;
   annual_interest_rate: string;
+  tcea: string;
   installment_amount: string;
   insurance_annual_rate: string;
   fee_amount: string;
@@ -79,30 +82,14 @@ type DebtBudgetForm = {
   disbursement_date: string;
   first_payment_date: string;
   generate_schedule: boolean;
-};
-
-type CardAmountDraft = {
-  planned: string;
-  actual: string;
-};
-
-type ReplicateBudgetForm = {
-  source_year: number;
-  source_month: number;
-  target_year: number;
-  scope: "all" | "selected";
-  target_months: number[];
-  copy_planned_amounts: boolean;
-  copy_categories: boolean;
-  copy_due_dates: boolean;
-  copy_advisor_settings: boolean;
-};
-
-type CloseBudgetForm = {
-  opening_balance: string;
-  saving: string;
-  debt_advance: string;
-  debt: string;
+  provider_name: string;
+  total_repayment_amount: string;
+  tcem: string;
+  due_date: string;
+  payment_mode: "SINGLE_PAYMENT" | "INSTALLMENTS";
+  payment_frequency: "" | "DAILY" | "WEEKLY" | "BIWEEKLY" | "MONTHLY";
+  late_fee_amount: string;
+  late_fee_daily_rate: string;
 };
 
 type DeleteItemTarget = {
@@ -110,286 +97,108 @@ type DeleteItemTarget = {
   section: BudgetSection;
 };
 
-type BudgetItemStatus = {
-  key: "pending" | "partial" | "paid" | "exceeded" | "favorable";
-  label: string;
-  cardTone: "todo" | "progress" | "done" | "risk";
-  summary: string;
-};
+const REPLICATE_OPTION_CARDS = [
+  {
+    field: "copy_planned_amounts",
+    title: "Montos planificados",
+    description: "Replica los importes base de cada línea.",
+    locked: false,
+  },
+  {
+    field: "copy_categories",
+    title: "Categorías",
+    description: "Mantiene la clasificación de tus líneas.",
+    locked: false,
+  },
+  {
+    field: "copy_due_dates",
+    title: "Fechas de vencimiento",
+    description: "Ajusta vencimientos al mes destino.",
+    locked: false,
+  },
+  {
+    field: "copy_movements",
+    title: "Movimientos reales",
+    description: "Protegidos: no se copian al replicar.",
+    locked: true,
+  },
+] as const;
 
-type DueStatus = {
-  key: "scheduled" | "soon" | "overdue" | "settled";
+const AMOUNT_BEHAVIOR_OPTIONS: Array<{
+  value: BudgetAmountBehavior;
   label: string;
-};
-
-const MONTHS = [
-  "Enero",
-  "Febrero",
-  "Marzo",
-  "Abril",
-  "Mayo",
-  "Junio",
-  "Julio",
-  "Agosto",
-  "Setiembre",
-  "Octubre",
-  "Noviembre",
-  "Diciembre",
+}> = [
+  { value: "VARIABLE_CAP", label: "Variable / techo" },
+  { value: "EXACT", label: "Monto exacto" },
+  { value: "MINIMUM", label: "Pago minimo" },
+  { value: "SAVING_GOAL", label: "Meta" },
 ];
 
-const currencyFormatter = new Intl.NumberFormat("es-PE", {
-  style: "currency",
-  currency: "PEN",
-});
-
-const budgetDateFormatter = new Intl.DateTimeFormat("es-PE", {
-  day: "numeric",
-  month: "short",
-  year: "numeric",
-});
-
-const pad = (value: number) => String(value).padStart(2, "0");
-
-const getInitialPeriod = () => {
-  const today = new Date();
-  return {
-    year: today.getFullYear(),
-    month: today.getMonth() + 1,
-  };
+const getDefaultAmountBehavior = (sectionKey: string): BudgetAmountBehavior => {
+  if (sectionKey === "income") return "INCOME_EXPECTED";
+  if (sectionKey === "credit") return "CREDIT_INSTALLMENT";
+  if (sectionKey === "saving" || sectionKey === "investment") return "SAVING_GOAL";
+  if (sectionKey === "bill" || sectionKey === "expense") return "VARIABLE_CAP";
+  return "EXACT";
 };
 
-const parseMoney = (value: string | number | null | undefined) => {
-  const amount = Number(value ?? 0);
-  return Number.isFinite(amount) ? amount : 0;
-};
-
-const formatMoney = (value: string | number | null | undefined) =>
-  currencyFormatter.format(parseMoney(value));
-
-const formatBudgetDate = (value: string) =>
-  budgetDateFormatter.format(new Date(`${value}T00:00:00`));
-
-const toDateInputValue = (date: Date) =>
-  `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
-
-const getDefaultExpenseDate = (year: number, month: number) => {
-  const today = new Date();
-  if (today.getFullYear() === year && today.getMonth() + 1 === month) {
-    return toDateInputValue(today);
-  }
-  return `${year}-${pad(month)}-01`;
-};
-
-const getDefaultDebtDate = (year: number, month: number) =>
-  getDefaultExpenseDate(year, month);
-
-const createInitialDebtBudgetForm = (
-  year: number,
-  month: number,
-  debtType = "",
-): DebtBudgetForm => ({
-  debt_type: debtType,
-  annual_interest_rate: "",
-  installment_amount: "",
-  insurance_annual_rate: "",
-  fee_amount: "",
-  total_installments: "",
-  disbursement_date: getDefaultDebtDate(year, month),
-  first_payment_date: getDefaultDebtDate(year, month),
-  generate_schedule: true,
-});
-
-const createReplicateBudgetForm = (year: number, month: number): ReplicateBudgetForm => ({
-  source_year: year,
-  source_month: month,
-  target_year: year,
-  scope: "all",
-  target_months: [],
-  copy_planned_amounts: true,
-  copy_categories: true,
-  copy_due_dates: true,
-  copy_advisor_settings: true,
-});
-
-const getProgress = (
-  plannedValue: string | number | null | undefined,
-  actualValue: string | number | null | undefined,
-) => {
-  const planned = parseMoney(plannedValue);
-  const actual = parseMoney(actualValue);
-  if (planned <= 0) return actual > 0 ? 100 : 0;
-  return Math.min(100, Math.round((actual / planned) * 100));
-};
-
-const getProgressTone = (
-  plannedValue: string | number | null | undefined,
-  actualValue: string | number | null | undefined,
-) => {
-  const planned = parseMoney(plannedValue);
-  const ratio = planned > 0 ? parseMoney(actualValue) / planned : 0;
-  if (ratio > 1) return "over";
-  if (ratio >= 0.91) return "complete";
-  if (ratio > 0.5) return "advanced";
-  return "starting";
-};
-
-const getTicketKey = (section: BudgetSection, index: number) =>
-  `${section.key.slice(0, 3).toUpperCase()}-${String(index + 1).padStart(2, "0")}`;
-
-const getItemStatus = (section: BudgetSection, item: BudgetLineItem): BudgetItemStatus => {
-  const planned = parseMoney(item.planned_amount);
-  const actual = parseMoney(item.actual_amount);
-  const difference = Math.abs(planned - actual);
-
-  if (actual <= 0) {
-    return {
-      key: "pending",
-      label: "Pendiente",
-      cardTone: "todo",
-      summary: section.is_income ? "Aún no recibido" : "Aún no registrado",
-    };
-  }
-
-  if (section.is_income) {
-    if (planned > 0 && actual > planned) {
-      return {
-        key: "favorable",
-        label: "A favor",
-        cardTone: "done",
-        summary: `${formatMoney(difference)} adicional`,
-      };
-    }
-    if (planned > 0 && actual < planned) {
-      return {
-        key: "partial",
-        label: "Parcial",
-        cardTone: "progress",
-        summary: `${formatMoney(difference)} por recibir`,
-      };
-    }
-    return {
-      key: "paid",
-      label: "Recibido",
-      cardTone: "done",
-      summary: "Ingreso completado",
-    };
-  }
-
-  if (planned > 0 && actual > planned) {
-    return {
-      key: "exceeded",
-      label: "Excedido",
-      cardTone: "risk",
-      summary: `${formatMoney(difference)} sobre plan`,
-    };
-  }
-
-  if (planned > 0 && actual < planned) {
-    if (section.key === "bill" || section.key === "expense") {
-      return {
-        key: "favorable",
-        label: "A favor",
-        cardTone: "done",
-        summary: `${formatMoney(difference)} disponible`,
-      };
-    }
-    return {
-      key: "partial",
-      label: "Parcial",
-      cardTone: "progress",
-      summary: `${formatMoney(difference)} por completar`,
-    };
-  }
-
-  return {
-    key: "paid",
-    label: section.key === "saving" || section.key === "investment" ? "Aportado" : "Pagado",
-    cardTone: "done",
-    summary: section.key === "saving" || section.key === "investment" ? "Meta aportada" : "Pago completado",
-  };
-};
-
-const getDueStatus = (dueDate: string, status: BudgetItemStatus): DueStatus => {
-  if (status.key === "paid") return { key: "settled", label: "Pagado" };
-
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const due = new Date(`${dueDate}T00:00:00`);
-  const days = Math.ceil((due.getTime() - today.getTime()) / 86_400_000);
-
-  if (days < 0) return { key: "overdue", label: `Vencido hace ${Math.abs(days)} día(s)` };
-  if (days === 0) return { key: "soon", label: "Vence hoy" };
-  if (days <= 7) return { key: "soon", label: `Vence pronto: ${days} día(s)` };
-  return { key: "scheduled", label: `Faltan ${days} día(s)` };
-};
-
-const getSectionIcon = (sectionKey: string): TablerIconName => {
-  if (sectionKey === "income") return "cash";
-  if (sectionKey === "bill") return "receipt";
-  if (sectionKey === "expense") return "receipt-2";
-  if (sectionKey === "credit") return "credit-card";
-  if (sectionKey === "saving") return "pig-money";
-  if (sectionKey === "investment") return "target";
-  return "wallet";
-};
-
-const getActualLabel = (section: BudgetSection) => {
-  if (section.is_income) return "Recibido";
-  if (section.key === "bill" || section.key === "credit") return "Pagado";
-  if (section.key === "expense") return "Gastado";
-  if (section.key === "saving" || section.key === "investment") return "Aportado";
-  return "Ejecutado";
-};
-
-const getRemainingLabel = (section: BudgetSection) => {
-  if (section.is_income) return "Por recibir";
-  if (section.key === "bill" || section.key === "credit") return "Por pagar";
-  if (section.key === "expense") return "Disponible";
-  if (section.key === "saving" || section.key === "investment") return "Por completar";
-  return "Pendiente";
-};
-
-const getCardRecordLabels = (section: BudgetSection) => {
-  if (section.is_income) {
-    return {
-      planned: "Añadir previsto",
-      actual: "Añadir recibido",
-      button: "Registrar ingreso",
-    };
-  }
-  if (section.key === "bill") {
-    return {
-      planned: "Añadir previsto",
-      actual: "Añadir pago",
-      button: "Registrar pago",
-    };
-  }
-  if (section.key === "expense") {
-    return {
-      planned: "Añadir presupuesto",
-      actual: "Añadir gasto",
-      button: "Registrar gasto",
-    };
-  }
-  return {
-    planned: "Añadir planificado",
-    actual: "Añadir real",
-    button: "Registrar monto",
-  };
-};
+import {
+  MONTHS,
+    getInitialPeriod,
+  parseMoney,
+  formatMoney,
+  formatBudgetDate,
+    getDefaultExpenseDate,
+    createInitialDebtBudgetForm,
+  createReplicateBudgetForm,
+  } from "../utils/budgetHelpers";
 
 function MonthlyBudget() {
+  const location = useLocation();
+  const {
+    budget,
+    summary,
+    recommendations,
+    extraPaymentCapacity,
+    selectedMonth: month,
+    setSelectedMonth: setMonth,
+    selectedYear: year,
+    setSelectedYear: setYear,
+    activeTab,
+    setActiveTab: setView,
+    loading: isLoading,
+    error,
+    refreshBudget,
+    refreshYearlySummary,
+    yearlySummary: annualBudget,
+  } = useMonthlyBudget();
+  const view = activeTab as BudgetView;
+  const isAnnualLoading = isLoading && view === "annual";
   const initialPeriod = useMemo(() => getInitialPeriod(), []);
-  const [year, setYear] = useState(initialPeriod.year);
-  const [month, setMonth] = useState(initialPeriod.month);
   const periodRef = useRef(initialPeriod);
-  const pendingListSavesRef = useRef(0);
-  const [view, setView] = useState<BudgetView>("board");
-  const [budget, setBudget] = useState<MonthlyBudgetData | null>(null);
-  const [annualBudget, setAnnualBudget] = useState<AnnualBudget | null>(null);
+  const automaticCloseStartedRef = useRef(false);
+  const processedAlertStateRef = useRef<string | null>(null);
   const [activeModal, setActiveModal] = useState<BudgetModal>(null);
-  const [itemDrafts, setItemDrafts] = useState<Record<string, ItemDraft>>({});
-  const [cardAmounts, setCardAmounts] = useState<Record<string, CardAmountDraft>>({});
+  const [movementTarget, setMovementTarget] = useState<MovementTarget | null>(null);
+  const [movementForm, setMovementForm] = useState<MovementForm>({
+    amount: "",
+    movement_date: "",
+    description: "",
+  });
+  const [movementErrors, setMovementErrors] = useState<
+    Partial<Record<keyof MovementForm, string>>
+  >({});
+  const [isFullMovementPayment, setIsFullMovementPayment] = useState(false);
+  const [creditSimulationForm, setCreditSimulationForm] = useState<CreditSimulationForm>({
+    debt_id: "",
+    amount: "",
+    payment_date: "",
+  });
+  const [creditSimulationErrors, setCreditSimulationErrors] = useState<
+    Partial<Record<keyof CreditSimulationForm, string>>
+  >({});
+  const [creditSimulationPreview, setCreditSimulationPreview] =
+    useState<DebtExtraPaymentPreviewResponse | null>(null);
   const [budgetTitle, setBudgetTitle] = useState("");
   const titleInputRef = useRef<HTMLInputElement | null>(null);
   const [isTitleEditing, setIsTitleEditing] = useState(false);
@@ -397,7 +206,6 @@ function MonthlyBudget() {
   const [replicateForm, setReplicateForm] = useState<ReplicateBudgetForm>(() =>
     createReplicateBudgetForm(initialPeriod.year, initialPeriod.month),
   );
-  const [selectedSectionKey, setSelectedSectionKey] = useState("");
   const [newItemForm, setNewItemForm] = useState<NewItemForm>({
     section: "",
     name: "",
@@ -408,38 +216,96 @@ function MonthlyBudget() {
     priority: "medium",
     reminder_enabled: false,
     reminder_days_before: "3",
+    amount_behavior: "VARIABLE_CAP",
   });
   const [debtTypes, setDebtTypes] = useState<DebtType[]>([]);
   const [budgetDebts, setBudgetDebts] = useState<Debt[]>([]);
-  const [installmentsByDebt, setInstallmentsByDebt] = useState<Record<string, DebtInstallment[]>>({});
   const [liquidityReserveDraft, setLiquidityReserveDraft] = useState("500.00");
   const [debtSchedulePreview, setDebtSchedulePreview] =
     useState<DebtSchedulePreviewResponse | null>(null);
   const [debtBudgetForm, setDebtBudgetForm] = useState<DebtBudgetForm>(() =>
     createInitialDebtBudgetForm(initialPeriod.year, initialPeriod.month),
   );
-  const [isLoading, setIsLoading] = useState(true);
-  const [isAnnualLoading, setIsAnnualLoading] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [isDebtPreviewing, setIsDebtPreviewing] = useState(false);
   const [isDebtAdviceLoading, setIsDebtAdviceLoading] = useState(false);
   const [isDebtAdviceSaving, setIsDebtAdviceSaving] = useState(false);
-  const [isExpenseSaving, setIsExpenseSaving] = useState(false);
+  const [isMovementSaving, setIsMovementSaving] = useState(false);
+  const [isCreditSimulating, setIsCreditSimulating] = useState(false);
   const [isReplicating, setIsReplicating] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DeleteItemTarget | null>(null);
   const [isDeletingItem, setIsDeletingItem] = useState(false);
-  const [isClosing, setIsClosing] = useState(false);
-  const [closeForm, setCloseForm] = useState<CloseBudgetForm>({
-    opening_balance: "",
-    saving: "",
-    debt_advance: "",
-    debt: "",
-  });
   const { show } = useToast();
+
+  const isBudgetClosed = Boolean(budget?.is_closed);
+
+  const showClosedBudgetWarning = useCallback(() => {
+    show({
+      title: "Presupuesto cerrado",
+      message: "Reabre el mes para modificar líneas o registrar movimientos.",
+      type: "warning",
+      duration: 4000,
+    });
+  }, [show]);
 
   useEffect(() => {
     periodRef.current = { year, month };
   }, [month, year]);
+
+  useEffect(() => {
+    if (automaticCloseStartedRef.current) return;
+    automaticCloseStartedRef.current = true;
+
+    async function closePreviousMonthAutomatically() {
+      const today = new Date();
+      const currentYear = today.getFullYear();
+      const currentMonth = today.getMonth() + 1;
+      const previousDate = new Date(currentYear, currentMonth - 2, 1);
+      const previousYear = previousDate.getFullYear();
+      const previousMonth = previousDate.getMonth() + 1;
+
+      try {
+        const previousBudget = await getMonthlyBudget(previousYear, previousMonth);
+        if (previousBudget.is_closed) return;
+
+        const availableReal = Math.max(
+          0,
+          parseMoney(previousBudget.cash_flow_summary.available.real),
+        );
+        const carryoverEnabled = availableReal > 0;
+
+        await closeMonthlyBudget(previousBudget.id, {
+          carryover_enabled: carryoverEnabled,
+          target_month: carryoverEnabled ? currentMonth : null,
+          target_year: carryoverEnabled ? currentYear : null,
+          allocations: carryoverEnabled
+            ? [{ type: "INITIAL_BALANCE", amount: availableReal.toFixed(2) }]
+            : [],
+        });
+
+        await refreshBudget(periodRef.current);
+        show({
+          title: "Cierre mensual automático",
+          message: `${MONTHS[previousMonth - 1]} ${previousYear} se cerró al finalizar el periodo.`,
+          type: "success",
+          icon: "success",
+          duration: 4500,
+        });
+      } catch (error) {
+        show({
+          title: "No se pudo completar el cierre automático",
+          message: getApiErrorMessage(
+            error,
+            "El mes anterior continuará abierto hasta que pueda cerrarse.",
+          ),
+          type: "error",
+          duration: 5000,
+        });
+      }
+    }
+
+    void closePreviousMonthAutomatically();
+  }, [refreshBudget, show]);
 
   useEffect(() => {
     if (!isTitleEditing) return;
@@ -453,9 +319,13 @@ function MonthlyBudget() {
     planned_amount: false,
     actual_amount: false,
   });
-  const [cardErrors, setCardErrors] = useState<Record<string, { planned?: string; actual?: string }>>({});
 
   const openNewLineModal = () => {
+    if (isBudgetClosed) {
+      showClosedBudgetWarning();
+      return;
+    }
+
     setNewItemTouched({
       name: false,
       planned_amount: false,
@@ -471,6 +341,7 @@ function MonthlyBudget() {
       priority: "medium",
       reminder_enabled: false,
       reminder_days_before: "3",
+      amount_behavior: getDefaultAmountBehavior(current.section),
     }));
     setDebtBudgetForm((current) => ({
       ...createInitialDebtBudgetForm(year, month, current.debt_type || debtTypes[0]?.id || ""),
@@ -485,15 +356,6 @@ function MonthlyBudget() {
     setActiveModal("replicate");
   };
 
-  const openCloseModal = () => {
-    setCloseForm({
-      opening_balance: "",
-      saving: "",
-      debt_advance: "",
-      debt: budgetDebts[0]?.id ?? "",
-    });
-    setActiveModal("close");
-  };
   const selectedNewItemSection = useMemo(
     () => budget?.sections.find((section) => section.key === newItemForm.section) ?? null,
     [budget, newItemForm.section],
@@ -505,9 +367,12 @@ function MonthlyBudget() {
     () => debtTypes.find((type) => type.id === debtBudgetForm.debt_type) ?? null,
     [debtBudgetForm.debt_type, debtTypes],
   );
+  const isMicroLoanNewItem = selectedDebtType?.code === "MICRO_LOAN";
 
   const shouldGenerateDebtSchedule = Boolean(
-    selectedDebtType?.generates_schedule && debtBudgetForm.generate_schedule,
+    selectedDebtType?.generates_schedule &&
+      debtBudgetForm.generate_schedule &&
+      !isMicroLoanNewItem,
   );
 
   const availableReplicateMonths = useMemo(
@@ -546,142 +411,20 @@ function MonthlyBudget() {
     newItemForm.planned_amount,
   ]);
 
-  const selectedSection = useMemo(
-    () => budget?.sections.find((section) => section.key === selectedSectionKey) ?? null,
-    [budget, selectedSectionKey],
-  );
-
-  const financialControl = useMemo(() => {
-    if (!budget) return null;
-    const totalFor = (key: string) => {
-      const section = budget.sections.find((item) => item.key === key);
-      return {
-        planned: parseMoney(section?.planned_total),
-        actual: parseMoney(section?.actual_total),
-      };
-    };
-    const income = totalFor("income");
-    const bills = totalFor("bill");
-    const expenses = totalFor("expense");
-    const credits = totalFor("credit");
-    const savings = totalFor("saving");
-    const investments = totalFor("investment");
-    const reserved = {
-      planned: savings.planned + investments.planned,
-      actual: savings.actual + investments.actual,
-    };
-    const plannedPayments =
-      bills.planned + expenses.planned + credits.planned + reserved.planned;
-    const actualPayments =
-      bills.actual + expenses.actual + credits.actual + reserved.actual;
-
-    return {
-      income,
-      bills,
-      expenses,
-      credits,
-      reserved,
-      availableProjected: parseMoney(budget.opening_balance) + income.planned - plannedPayments,
-      availableReal: parseMoney(budget.opening_balance) + income.actual - actualPayments,
-    };
-  }, [budget]);
-
-  const debtRecommendation = useMemo(() => {
-    if (!budget || !financialControl) return null;
-    const pendingCreditPayment = Math.max(
-      0,
-      financialControl.credits.planned - financialControl.credits.actual,
-    );
-    const local = buildMonthlyDebtRecommendation({
-      debts: budgetDebts,
-      installmentsByDebt,
-      availableReal: financialControl.availableReal,
-      minimumReserve: parseMoney(budget.minimum_liquidity_reserve),
-      pendingRegularPayment: pendingCreditPayment,
-      strategy: budget.debt_payment_strategy,
-    });
-    const authoritative = budget.debt_advice.recommendation;
-    if (!authoritative) {
-      return {
-        ...local,
-        availableForAdvance: parseMoney(budget.debt_advice.capacity),
-      };
-    }
-    const targetDebt = budgetDebts.find((debt) => debt.id === authoritative.debt_id) ?? null;
-    if (!targetDebt) return local;
-    const localProjection = local.projection;
-    return {
-      ...local,
-      availableReal: parseMoney(budget.debt_advice.available_real),
-      minimumReserve: parseMoney(budget.debt_advice.minimum_reserve),
-      availableForAdvance: parseMoney(budget.debt_advice.capacity),
-      recommendedAdvance: parseMoney(authoritative.amount),
-      maintainedFreeCash: Math.max(
-        0,
-        parseMoney(budget.debt_advice.capacity) - parseMoney(authoritative.amount),
-      ),
-      targetDebt,
-      projection: {
-        debt: targetDebt,
-        amount: parseMoney(authoritative.amount),
-        standardMonths: localProjection?.standardMonths ?? 0,
-        projectedMonths: localProjection?.projectedMonths ?? 0,
-        monthsSaved: authoritative.months_saved,
-        interestSavings: parseMoney(authoritative.avoided_interest),
-        projectedEndDate: authoritative.projected_end_date,
-      },
-    };
-  }, [budget, budgetDebts, financialControl, installmentsByDebt]);
-
-  const simulatorRecommendationLink = useMemo(() => {
-    const projection = debtRecommendation?.projection;
-    if (!projection) return "/debts";
-    const params = new URLSearchParams({
-      debt: projection.debt.id,
-      extra: projection.amount.toFixed(2),
-      liquidity: debtRecommendation.maintainedFreeCash.toFixed(2),
-      strategy: "same-payment",
-      source: "budget",
-    });
-    return `/debts?${params.toString()}`;
-  }, [debtRecommendation]);
-
   const hydrateBudget = useCallback((nextBudget: MonthlyBudgetData) => {
-    const nextDrafts = nextBudget.sections.reduce<Record<string, ItemDraft>>(
-      (drafts, section) => {
-        section.items.forEach((item) => {
-          drafts[item.id] = {
-            name: item.name,
-            description: item.description ?? "",
-            planned_amount: item.planned_amount,
-            actual_amount: item.manual_actual_amount,
-            due_date: item.due_date ?? "",
-            order: item.order,
-          };
-        });
-        return drafts;
-      },
-      {},
-    );
     const firstSection = nextBudget.sections[0]?.key ?? "";
 
-    setBudget(nextBudget);
     setBudgetTitle(nextBudget.title ?? "");
-    setLiquidityReserveDraft(nextBudget.minimum_liquidity_reserve);
+    setLiquidityReserveDraft(String(nextBudget.minimum_liquidity_reserve ?? "0"));
     setIsTitleEditing(false);
-    setItemDrafts(nextDrafts);
-    setCardAmounts({});
-    setCardErrors({});
-    setSelectedSectionKey((current) =>
-      nextBudget.sections.some((section) => section.key === current)
-        ? current
-        : firstSection,
-    );
     setNewItemForm((current) => ({
       ...current,
       section: nextBudget.sections.some((section) => section.key === current.section)
         ? current.section
         : firstSection,
+      amount_behavior: nextBudget.sections.some((section) => section.key === current.section)
+        ? current.amount_behavior
+        : getDefaultAmountBehavior(firstSection),
     }));
   }, []);
 
@@ -727,16 +470,14 @@ function MonthlyBudget() {
         const debts = (await getDebts()).filter(
           (debt) => parseMoney(debt.current_balance) > 0 && debt.installments_count > 0,
         );
-        const schedules = await Promise.all(
-          debts.map(async (debt) => [debt.id, await getDebtInstallments(debt.id)] as const),
-        );
+
         if (!active) return;
         setBudgetDebts(debts);
-        setInstallmentsByDebt(Object.fromEntries(schedules));
+
       } catch (error) {
         if (active) {
           setBudgetDebts([]);
-          setInstallmentsByDebt({});
+
           show({
             title: "Error al analizar créditos",
             message: getApiErrorMessage(error, "No se pudo calcular la capacidad de pago extra."),
@@ -757,74 +498,26 @@ function MonthlyBudget() {
   }, [budget, show]);
 
   useEffect(() => {
-    let active = true;
-
-    async function loadMonthlyBudget() {
-      setIsLoading(true);
-
-      try {
-        const nextBudget = await getMonthlyBudget(year, month);
-        if (!active) return;
-        hydrateBudget(nextBudget);
-      } catch (error) {
-        if (active) {
-          setBudget(null);
-          show({
-            title: "Error al cargar presupuesto",
-            message: getApiErrorMessage(error, "No se pudo cargar el presupuesto mensual."),
-            type: "error",
-            duration: 5000,
-          });
-        }
-      } finally {
-        if (active) {
-          setIsLoading(false);
-        }
+    queueMicrotask(() => {
+      if (budget) {
+        hydrateBudget(budget);
+      } else {
+        setBudgetTitle("");
+        setLiquidityReserveDraft("0.00");
       }
-    }
-
-    loadMonthlyBudget();
-
-    return () => {
-      active = false;
-    };
-  }, [hydrateBudget, month, year, show]);
+    });
+  }, [budget, hydrateBudget]);
 
   useEffect(() => {
-    if (view !== "annual") return;
-    let active = true;
-
-    async function loadAnnualBudget() {
-      setIsAnnualLoading(true);
-
-      try {
-        const data = await getAnnualBudget(year);
-        if (active) {
-          setAnnualBudget(data);
-        }
-      } catch (error) {
-        if (active) {
-          setAnnualBudget(null);
-          show({
-            title: "Error al cargar resumen anual",
-            message: getApiErrorMessage(error, "No se pudo cargar el resumen anual."),
-            type: "error",
-            duration: 5000,
-          });
-        }
-      } finally {
-        if (active) {
-          setIsAnnualLoading(false);
-        }
-      }
+    if (error) {
+      show({
+        title: "Error al cargar presupuesto",
+        message: error,
+        type: "error",
+        duration: 5000,
+      });
     }
-
-    loadAnnualBudget();
-
-    return () => {
-      active = false;
-    };
-  }, [view, year, show]);
+  }, [error, show]);
 
   const handlePeriodMove = (offset: number) => {
     const date = new Date(year, month - 1 + offset, 1);
@@ -843,170 +536,6 @@ function MonthlyBudget() {
     }
   };
 
-  const handleDraftChange = (
-    itemId: string,
-    field: keyof ItemDraft,
-    value: string,
-  ) => {
-    setItemDrafts((current) => ({
-      ...current,
-      [itemId]: {
-        ...current[itemId],
-        [field]: field === "order" ? Number(value) : value,
-      },
-    }));
-  };
-
-  const handleListItemBlur = async (
-    item: BudgetLineItem,
-    field: EditableItemField,
-  ) => {
-    const draft = itemDrafts[item.id];
-    if (!draft) return;
-
-    const originalValue =
-      field === "actual_amount"
-        ? item.manual_actual_amount
-        : field === "due_date"
-          ? item.due_date ?? ""
-          : item[field];
-    const draftValue = draft[field];
-    const value =
-      field === "name" || field === "due_date"
-        ? draftValue.trim()
-        : draftValue.trim() || "0";
-
-    if (field === "name" && !value) {
-      setItemDrafts((current) => ({
-        ...current,
-        [item.id]: {
-          ...current[item.id],
-          name: item.name,
-        },
-      }));
-      show({
-        title: "Nombre requerido",
-        message: "La línea debe conservar un nombre.",
-        type: "warning",
-        duration: 3500,
-      });
-      return;
-    }
-
-    const hasChanged =
-      field === "name" || field === "due_date"
-        ? value !== originalValue
-        : parseMoney(value) !== parseMoney(originalValue);
-    if (!hasChanged) {
-      if (draftValue !== originalValue) {
-        setItemDrafts((current) => ({
-          ...current,
-          [item.id]: {
-            ...current[item.id],
-            [field]: originalValue,
-          },
-        }));
-      }
-      return;
-    }
-
-    const fieldUpdate =
-      field === "name"
-        ? { name: value }
-        : field === "due_date"
-          ? { due_date: value || null }
-        : field === "planned_amount"
-          ? { planned_amount: value }
-          : { actual_amount: value };
-    const savedPeriod = { year, month };
-
-    pendingListSavesRef.current += 1;
-
-    try {
-      await saveMonthlyBudget({
-        year: savedPeriod.year,
-        month: savedPeriod.month,
-        items: [{ id: item.id, ...fieldUpdate }],
-      });
-      setItemDrafts((current) => {
-        const currentDraft = current[item.id];
-        if (!currentDraft || currentDraft[field] !== draftValue) return current;
-
-        return {
-          ...current,
-          [item.id]: {
-            ...currentDraft,
-            [field]: value,
-          },
-        };
-      });
-    } catch (error) {
-      setItemDrafts((current) => {
-        const currentDraft = current[item.id];
-        if (!currentDraft || currentDraft[field] !== draftValue) return current;
-
-        return {
-          ...current,
-          [item.id]: {
-            ...currentDraft,
-            [field]: originalValue,
-          },
-        };
-      });
-      show({
-        title: "No se pudo actualizar",
-        message: getApiErrorMessage(error, "No se pudo guardar el cambio de esta línea."),
-        type: "error",
-        duration: 5000,
-      });
-    } finally {
-      pendingListSavesRef.current -= 1;
-      if (pendingListSavesRef.current === 0) {
-        try {
-          const refreshedBudget = await getMonthlyBudget(savedPeriod.year, savedPeriod.month);
-          if (
-            periodRef.current.year === savedPeriod.year &&
-            periodRef.current.month === savedPeriod.month
-          ) {
-            setBudget(refreshedBudget);
-          }
-        } catch (error) {
-          show({
-            title: "No se pudo actualizar el resumen",
-            message: getApiErrorMessage(error, "Vuelve a abrir el periodo para actualizar los totales."),
-            type: "warning",
-            duration: 4000,
-          });
-        }
-      }
-    }
-  };
-
-  const handleItemManagementChange = async (
-    item: BudgetLineItem,
-    update: {
-      priority?: "low" | "medium" | "high";
-      reminder_enabled?: boolean;
-      reminder_days_before?: number;
-    },
-  ) => {
-    try {
-      const response = await saveMonthlyBudget({
-        year,
-        month,
-        items: [{ id: item.id, ...update }],
-      });
-      hydrateBudget(response.budget);
-    } catch (error) {
-      show({
-        title: "No se pudo actualizar la alerta",
-        message: getApiErrorMessage(error, "No se pudo guardar la configuración de vencimiento."),
-        type: "error",
-        duration: 5000,
-      });
-    }
-  };
-
   const handleNewItemChange = (
     event: ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>,
   ) => {
@@ -1015,10 +544,16 @@ function MonthlyBudget() {
       event.target instanceof HTMLInputElement && event.target.type === "checkbox"
         ? event.target.checked
         : undefined;
-    setNewItemForm((current) => ({
-      ...current,
-      [name]: checked ?? value,
-    }));
+    setNewItemForm((current) => {
+      const nextValue = checked ?? value;
+      return {
+        ...current,
+        [name]: nextValue,
+        ...(name === "section"
+          ? { amount_behavior: getDefaultAmountBehavior(String(nextValue)) }
+          : {}),
+      };
+    });
     setNewItemTouched((current) => ({
       ...current,
       [name]: true,
@@ -1041,7 +576,9 @@ function MonthlyBudget() {
       ...current,
       [name]: checked ?? value,
     }));
-    setDebtSchedulePreview(null);
+    if (name !== "tcea") {
+      setDebtSchedulePreview(null);
+    }
   };
 
   const handlePreviewDebtSchedule = async () => {
@@ -1078,6 +615,7 @@ function MonthlyBudget() {
       setDebtBudgetForm((current) => ({
         ...current,
         installment_amount: current.installment_amount || preview.installment_amount,
+        tcea: current.tcea || preview.tcea,
       }));
     } catch (error) {
       setDebtSchedulePreview(null);
@@ -1092,48 +630,270 @@ function MonthlyBudget() {
     }
   };
 
-  const handleCardAmountChange = (
-    itemId: string,
-    field: keyof CardAmountDraft,
+  const openCreditSimulationModal = () => {
+    if (!budget) return;
+    if (!budgetDebts.length) {
+      show({
+        title: "Sin créditos activos",
+        message: "Registra o activa un crédito para simular adelantos.",
+        type: "warning",
+        duration: 4000,
+      });
+      return;
+    }
+
+    const backendRecommendation =
+      budget.debt_advice?.recommendation ??
+      recommendations?.recommendations.find(
+        (recommendation) => recommendation.type === "EXTRA_DEBT_PAYMENT",
+      ) ??
+      null;
+    const debtId = backendRecommendation?.debt_id ?? budgetDebts[0]?.id ?? "";
+    const recommendedAmount = parseMoney(
+      backendRecommendation?.amount ??
+        extraPaymentCapacity?.extra_payment_capacity ??
+        0,
+    );
+
+    setCreditSimulationForm({
+      debt_id: debtId,
+      amount: recommendedAmount > 0 ? recommendedAmount.toFixed(2) : "",
+      payment_date: getDefaultExpenseDate(year, month),
+    });
+    setCreditSimulationErrors({});
+    setCreditSimulationPreview(null);
+    setActiveModal("credit-simulation");
+  };
+
+  const handleCreditSimulationChange = (
+    field: keyof CreditSimulationForm,
     value: string,
   ) => {
-    setCardAmounts((current) => ({
+    setCreditSimulationForm((current) => ({
       ...current,
-      [itemId]: {
-        planned: current[itemId]?.planned ?? "",
-        actual: current[itemId]?.actual ?? "",
-        [field]: value,
-      },
+      [field]: value,
     }));
-
-    // Dynamic error clearing/validation as the user types
-    const numValue = parseMoney(value);
-    const isValid = value.trim() !== "" && numValue > 0;
-
-    setCardErrors((current) => {
-      const itemErrors = current[itemId] ? { ...current[itemId] } : {};
-      if (isValid) {
-        delete itemErrors[field];
-      } else {
-        itemErrors[field] = "El valor debe ser mayor a 0";
-      }
-      return {
-        ...current,
-        [itemId]: itemErrors,
-      };
+    setCreditSimulationPreview(null);
+    setCreditSimulationErrors((current) => {
+      if (!current[field]) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
     });
+  };
+
+  const validateCreditSimulationForm = () => {
+    const errors: Partial<Record<keyof CreditSimulationForm, string>> = {};
+    const amount = parseMoney(creditSimulationForm.amount);
+
+    if (!creditSimulationForm.debt_id) {
+      errors.debt_id = "Selecciona un crédito.";
+    }
+    if (!creditSimulationForm.amount.trim()) {
+      errors.amount = "El monto es obligatorio.";
+    } else if (amount <= 0) {
+      errors.amount = "El monto debe ser mayor a 0.";
+    }
+    if (!creditSimulationForm.payment_date) {
+      errors.payment_date = "La fecha es obligatoria.";
+    }
+
+    setCreditSimulationErrors(errors);
+    return Object.keys(errors).length === 0;
+  };
+
+  const handleCreditSimulationSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!validateCreditSimulationForm()) return;
+
+    setIsCreditSimulating(true);
+    try {
+      const preview = await previewDebtExtraPayment(creditSimulationForm.debt_id, {
+        amount: parseMoney(creditSimulationForm.amount).toFixed(2),
+        payment_date: creditSimulationForm.payment_date,
+        strategy_applied: "same-payment",
+        notes: "Simulación de adelanto desde presupuesto mensual",
+        budget_allocation: null,
+      });
+      setCreditSimulationPreview(preview);
+      show({
+        title: "Simulación lista",
+        message: "El resultado fue calculado con exito.",
+        type: "success",
+        icon: "success",
+        duration: 3500,
+      });
+    } catch (error) {
+      setCreditSimulationPreview(null);
+      show({
+        title: "No se pudo simular",
+        message: getApiErrorMessage(error, "No se pudo calcular el adelanto del crédito."),
+        type: "error",
+        duration: 5000,
+      });
+    } finally {
+      setIsCreditSimulating(false);
+    }
+  };
+
+  const openMovementModal = (section: BudgetSection, item: BudgetLineItem) => {
+    if (!budget || isBudgetClosed) {
+      show({
+        title: "Presupuesto cerrado",
+        message: "Reabre el mes para registrar movimientos.",
+        type: "warning",
+        duration: 4000,
+      });
+      return;
+    }
+
+    setMovementTarget({ section, item });
+    setIsFullMovementPayment(false);
+    setMovementForm({
+      amount: "",
+      movement_date: getDefaultExpenseDate(year, month),
+      description: "",
+    });
+    setMovementErrors({});
+    setActiveModal("movement");
+  };
+
+  useEffect(() => {
+    if (!budget) return;
+    const state = location.state as
+      | { highlightLineId?: string | number | null; action?: string | null }
+      | null;
+    const highlightLineId = state?.highlightLineId;
+    if (!highlightLineId) return;
+
+    const stateKey = `${highlightLineId}-${state?.action ?? ""}`;
+    if (processedAlertStateRef.current === stateKey) return;
+    processedAlertStateRef.current = stateKey;
+
+    const line = budget.sections
+      .flatMap((section) => section.items)
+      .find((item) => item.id === String(highlightLineId));
+    const section = line
+      ? budget.sections.find((item) => item.key === line.section)
+      : null;
+    if (!line || !section) return;
+
+    if (view === "annual") setView("board");
+    setTimeout(() => {
+      const el = document.getElementById(`line-${line.id}`);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "center" });
+        el.style.transition = "outline 0.3s ease";
+        el.style.outline = "2px solid var(--accent)";
+        setTimeout(() => {
+          el.style.outline = "";
+        }, 2000);
+      }
+    }, 150);
+
+    if (state?.action === "REGISTER_PAYMENT" || state?.action === "REGISTER_INCOME") {
+      setTimeout(() => {
+        if (isBudgetClosed) return;
+        setMovementTarget({ section, item: line });
+        setIsFullMovementPayment(false);
+        setMovementForm({
+          amount: "",
+          movement_date: getDefaultExpenseDate(year, month),
+          description: "",
+        });
+        setMovementErrors({});
+        setActiveModal("movement");
+      }, 250);
+    } else if (state?.action === "SIMULATE_EXTRA_PAYMENT") {
+      setTimeout(() => {
+        const backendRecommendation =
+          budget.debt_advice?.recommendation ??
+          recommendations?.recommendations.find(
+            (recommendation) => recommendation.type === "EXTRA_DEBT_PAYMENT",
+          ) ??
+          null;
+        const debtId = backendRecommendation?.debt_id ?? budgetDebts[0]?.id ?? "";
+        const recommendedAmount = parseMoney(
+          backendRecommendation?.amount ??
+            extraPaymentCapacity?.extra_payment_capacity ??
+            0,
+        );
+
+        setCreditSimulationForm({
+          debt_id: debtId,
+          amount: recommendedAmount > 0 ? recommendedAmount.toFixed(2) : "",
+          payment_date: getDefaultExpenseDate(year, month),
+        });
+        setCreditSimulationErrors({});
+        setCreditSimulationPreview(null);
+        setActiveModal("credit-simulation");
+      }, 250);
+    }
+  }, [
+    budget,
+    budgetDebts,
+    extraPaymentCapacity,
+    isBudgetClosed,
+    location.state,
+    month,
+    recommendations,
+    setView,
+    view,
+    year,
+  ]);
+
+  const handleMovementFormChange = (
+    field: keyof MovementForm,
+    value: string,
+  ) => {
+    setMovementForm((current) => ({
+      ...current,
+      [field]: value,
+    }));
+    setMovementErrors((current) => {
+      if (!current[field]) return current;
+      const next = { ...current };
+      delete next[field];
+      return next;
+    });
+  };
+
+  const validateMovementForm = () => {
+    const errors: Partial<Record<keyof MovementForm, string>> = {};
+    const amount = isFullMovementPayment && movementTarget
+      ? parseMoney(movementTarget.item.pending_amount)
+      : parseMoney(movementForm.amount);
+
+    if (!isFullMovementPayment && !movementForm.amount.trim()) {
+      errors.amount = "El monto es obligatorio.";
+    } else if (amount <= 0) {
+      errors.amount = "El monto debe ser mayor a 0.";
+    }
+
+    if (!movementForm.movement_date) {
+      errors.movement_date = "La fecha es obligatoria.";
+    }
+
+    setMovementErrors(errors);
+    return Object.keys(errors).length === 0;
   };
 
   const handleTitleSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     if (!budget) return;
+    if (isBudgetClosed) {
+      showClosedBudgetWarning();
+      setBudgetTitle(budget.title ?? "");
+      setIsTitleEditing(false);
+      return;
+    }
 
     const nextTitle = budgetTitle.trim();
     const savedPeriod = { year, month };
     setIsTitleSaving(true);
 
     try {
-      const response = await saveMonthlyBudget({
+      await saveMonthlyBudget({
         year: savedPeriod.year,
         month: savedPeriod.month,
         title: nextTitle || null,
@@ -1142,7 +902,7 @@ function MonthlyBudget() {
         periodRef.current.year === savedPeriod.year &&
         periodRef.current.month === savedPeriod.month
       ) {
-        hydrateBudget(response.budget);
+        await refreshBudget();
         show({
           title: "Título actualizado",
           message: "El nombre del presupuesto fue actualizado.",
@@ -1167,15 +927,20 @@ function MonthlyBudget() {
     reserve: number,
     strategy: DebtPaymentStrategy,
   ) => {
+    if (isBudgetClosed) {
+      showClosedBudgetWarning();
+      return;
+    }
+
     setIsDebtAdviceSaving(true);
     try {
-      const response = await saveMonthlyBudget({
+      await saveMonthlyBudget({
         year,
         month,
         minimum_liquidity_reserve: reserve.toFixed(2),
         debt_payment_strategy: strategy,
       });
-      hydrateBudget(response.budget);
+      await refreshBudget();
     } catch (error) {
       show({
         title: "No se pudo guardar la recomendación",
@@ -1229,26 +994,27 @@ function MonthlyBudget() {
     setIsReplicating(true);
 
     try {
-      const response = await replicateMonthlyBudget({
-        source_year: replicateForm.source_year,
-        source_month: replicateForm.source_month,
-        target_year: targetYear,
-        target_months: targetMonths,
+      if (!budget) return;
+      const response = await replicateMonthlyBudget(budget.id, {
+        target_months: targetMonths.map((targetMonth) => ({
+          month: targetMonth,
+          year: targetYear,
+        })),
         copy_planned_amounts: replicateForm.copy_planned_amounts,
         copy_categories: replicateForm.copy_categories,
         copy_due_dates: replicateForm.copy_due_dates,
-        copy_advisor_settings: replicateForm.copy_advisor_settings,
+        copy_movements: false,
       });
-      const affectedMonths = response.result.months.filter(
-        (item) => !item.skipped_source,
-      ).length;
+      const affectedMonths =
+        response.result.totals.created +
+        response.result.totals.updated +
+        response.result.totals.skipped;
 
       if (targetYear === year && targetMonths.includes(month)) {
-        const refreshedBudget = await getMonthlyBudget(year, month);
-        hydrateBudget(refreshedBudget);
+        await refreshBudget();
       }
       if (view === "annual" && targetYear === year) {
-        setAnnualBudget(await getAnnualBudget(year));
+        await refreshYearlySummary(targetYear);
       }
 
       show({
@@ -1276,6 +1042,11 @@ function MonthlyBudget() {
     if (!budget || !newItemForm.section) {
       return;
     }
+    if (isBudgetClosed) {
+      showClosedBudgetWarning();
+      setActiveModal(null);
+      return;
+    }
 
     setNewItemTouched({
       name: true,
@@ -1298,7 +1069,54 @@ function MonthlyBudget() {
         return;
       }
 
-      if (
+      if (isMicroLoanNewItem) {
+        if (!debtBudgetForm.due_date) {
+          show({
+            title: "Vencimiento requerido",
+            message: "Ingresa la fecha de vencimiento del microprestamo.",
+            type: "warning",
+            duration: 4000,
+          });
+          return;
+        }
+        if (
+          debtBudgetForm.total_repayment_amount &&
+          parseMoney(debtBudgetForm.total_repayment_amount) < parseMoney(newItemForm.planned_amount)
+        ) {
+          show({
+            title: "Monto invalido",
+            message: "El monto total a pagar no puede ser menor al monto desembolsado.",
+            type: "warning",
+            duration: 4000,
+          });
+          return;
+        }
+        if (
+          !debtBudgetForm.total_repayment_amount &&
+          !debtBudgetForm.tcea &&
+          !debtBudgetForm.tcem
+        ) {
+          show({
+            title: "Costo requerido",
+            message: "Ingresa el monto total a pagar o una tasa para estimar el microprestamo.",
+            type: "warning",
+            duration: 4000,
+          });
+          return;
+        }
+        if (
+          debtBudgetForm.payment_mode === "INSTALLMENTS" &&
+          Number(debtBudgetForm.total_installments) <= 0
+        ) {
+          show({
+            title: "Cuotas invalidas",
+            message: "El numero de cuotas debe ser mayor a cero.",
+            type: "warning",
+            duration: 4000,
+          });
+          return;
+        }
+      } else if (
         shouldGenerateDebtSchedule &&
         (!debtBudgetForm.first_payment_date || Number(debtBudgetForm.total_installments) <= 0)
       ) {
@@ -1314,11 +1132,42 @@ function MonthlyBudget() {
       setIsSaving(true);
 
       try {
-        const response = await createDebt({
+        await createDebt(isMicroLoanNewItem ? {
+          debt_type: debtBudgetForm.debt_type,
+          name: newItemForm.name.trim(),
+          principal_amount: newItemForm.planned_amount,
+          disbursement_date: debtBudgetForm.disbursement_date,
+          generate_schedule: true,
+          provider_name: debtBudgetForm.provider_name.trim() || undefined,
+          total_repayment_amount: debtBudgetForm.total_repayment_amount
+            ? parseMoney(debtBudgetForm.total_repayment_amount)
+            : undefined,
+          tcea: debtBudgetForm.tcea
+            ? parseMoney(debtBudgetForm.tcea)
+            : undefined,
+          tcem: debtBudgetForm.tcem ? parseMoney(debtBudgetForm.tcem) : undefined,
+          due_date: debtBudgetForm.due_date,
+          payment_mode: debtBudgetForm.payment_mode,
+          payment_frequency:
+            debtBudgetForm.payment_mode === "INSTALLMENTS"
+              ? debtBudgetForm.payment_frequency || undefined
+              : undefined,
+          total_installments:
+            debtBudgetForm.payment_mode === "INSTALLMENTS"
+              ? debtBudgetForm.total_installments
+              : 1,
+          late_fee_amount: debtBudgetForm.late_fee_amount
+            ? parseMoney(debtBudgetForm.late_fee_amount)
+            : undefined,
+          late_fee_daily_rate: debtBudgetForm.late_fee_daily_rate
+            ? parseMoney(debtBudgetForm.late_fee_daily_rate)
+            : undefined,
+        } : {
           debt_type: debtBudgetForm.debt_type,
           name: newItemForm.name.trim(),
           principal_amount: newItemForm.planned_amount,
           annual_interest_rate: debtBudgetForm.annual_interest_rate || "0",
+          tcea: debtBudgetForm.tcea || undefined,
           installment_amount: shouldGenerateDebtSchedule
             ? debtBudgetForm.installment_amount || undefined
             : undefined,
@@ -1337,8 +1186,7 @@ function MonthlyBudget() {
             : null,
           generate_schedule: shouldGenerateDebtSchedule,
         });
-        const refreshedBudget = await getMonthlyBudget(year, month);
-        hydrateBudget(refreshedBudget);
+        await refreshBudget();
         setNewItemForm((current) => ({
           section: current.section,
           name: "",
@@ -1349,6 +1197,7 @@ function MonthlyBudget() {
           priority: "medium",
           reminder_enabled: false,
           reminder_days_before: "3",
+          amount_behavior: getDefaultAmountBehavior(current.section),
         }));
         setDebtBudgetForm((current) =>
           createInitialDebtBudgetForm(year, month, current.debt_type),
@@ -1357,7 +1206,6 @@ function MonthlyBudget() {
         show({
           title: "Deuda registrada",
           message:
-            response.message ??
             "La deuda quedó registrada y vinculada a Créditos del presupuesto.",
           type: "success",
           icon: "success",
@@ -1383,7 +1231,7 @@ function MonthlyBudget() {
     setIsSaving(true);
 
     try {
-      const response = await saveMonthlyBudget({
+      await saveMonthlyBudget({
         year,
         month,
         items: [
@@ -1396,11 +1244,12 @@ function MonthlyBudget() {
             priority: newItemForm.priority,
             reminder_enabled: newItemForm.reminder_enabled,
             reminder_days_before: Number(newItemForm.reminder_days_before) || 0,
+            amount_behavior: newItemForm.amount_behavior,
             order,
           },
         ],
       });
-      hydrateBudget(response.budget);
+      await refreshBudget();
       setNewItemForm((current) => ({
         section: current.section,
         name: "",
@@ -1411,10 +1260,11 @@ function MonthlyBudget() {
         priority: "medium",
         reminder_enabled: false,
         reminder_days_before: "3",
+        amount_behavior: getDefaultAmountBehavior(current.section),
       }));
       show({
         title: "Línea creada",
-        message: response.message ?? "La línea de presupuesto ha sido creada exitosamente.",
+        message: "La línea de presupuesto ha sido creada exitosamente.",
         type: "success",
         icon: "success",
         duration: 4000,
@@ -1432,125 +1282,89 @@ function MonthlyBudget() {
     }
   };
 
-  const handleAddCardAmount = async (section: BudgetSection, item: BudgetLineItem) => {
-    if (!budget || budget.is_closed || section.key === "credit") return;
+  const handleSaveMovement = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
 
-    const cardDraft = cardAmounts[item.id] ?? { planned: "", actual: "" };
-    const plannedAmount = parseMoney(cardDraft.planned);
-    const actualAmount = parseMoney(cardDraft.actual);
-    const isPlannedDisabled = Boolean(item.source_scheduled_transaction);
+    if (!budget || !movementTarget) return;
 
-    let hasPlannedError = false;
-    let hasActualError = false;
-
-    if (!isPlannedDisabled) {
-      if (cardDraft.planned.trim() !== "") {
-        if (plannedAmount <= 0) {
-          hasPlannedError = true;
-        }
-      } else {
-        if (cardDraft.actual.trim() === "" || actualAmount <= 0) {
-          hasPlannedError = true;
-        }
-      }
-    }
-
-    if (cardDraft.actual.trim() !== "") {
-      if (actualAmount <= 0) {
-        hasActualError = true;
-      }
-    } else {
-      if (isPlannedDisabled || cardDraft.planned.trim() === "" || plannedAmount <= 0) {
-        hasActualError = true;
-      }
-    }
-
-    if (hasPlannedError || hasActualError) {
-      setCardErrors((current) => ({
-        ...current,
-        [item.id]: {
-          planned: hasPlannedError ? "El valor debe ser mayor a 0" : undefined,
-          actual: hasActualError ? "El valor debe ser mayor a 0" : undefined,
-        },
-      }));
+    if (isBudgetClosed) {
+      show({
+        title: "Presupuesto cerrado",
+        message: "Reabre el mes para registrar movimientos.",
+        type: "warning",
+        duration: 4000,
+      });
       return;
     }
 
-    setIsExpenseSaving(true);
+    if (!validateMovementForm()) return;
+
+    const amount = isFullMovementPayment
+      ? parseMoney(movementTarget.item.pending_amount)
+      : parseMoney(movementForm.amount);
+    setIsMovementSaving(true);
 
     try {
-      if (plannedAmount > 0) {
-        await saveMonthlyBudget({
-          year,
-          month,
-          items: [
-            {
-              id: item.id,
-              planned_amount: (parseMoney(item.planned_amount) + plannedAmount).toFixed(2),
-              order: item.order,
-            },
-          ],
-        });
-      }
+      await registerBudgetMovement(movementTarget.item.id, {
+        amount: amount.toFixed(2),
+        movement_type: movementTarget.section.key,
+        movement_date: movementForm.movement_date,
+        description:
+          (isFullMovementPayment ? "Pago total del monto planificado" : movementForm.description.trim()) ||
+          `Registro en ${movementTarget.item.name}`,
+      });
 
-      if (actualAmount > 0) {
-          const response = await createBudgetMovement(budget.id, item.id, {
-            amount: actualAmount.toFixed(2),
-            date: getDefaultExpenseDate(year, month),
-            description: `Registro en ${item.name}`,
-          });
-          hydrateBudget(response.budget);
-      } else {
-        const refreshedBudget = await getMonthlyBudget(year, month);
-        hydrateBudget(refreshedBudget);
-      }
-
-      setCardAmounts((current) => ({
-        ...current,
-        [item.id]: { planned: "", actual: "" },
-      }));
-      setCardErrors((current) => {
-        const next = { ...current };
-        delete next[item.id];
-        return next;
+      setActiveModal(null);
+      setMovementTarget(null);
+      setIsFullMovementPayment(false);
+      setMovementForm({
+        amount: "",
+        movement_date: "",
+        description: "",
       });
       show({
-        title: section.is_income
+        title: movementTarget.section.is_income
           ? "Ingreso registrado"
-          : section.key === "expense"
+          : movementTarget.section.key === "expense"
             ? "Gasto registrado"
-            : section.key === "bill"
+            : movementTarget.section.key === "bill"
               ? "Pago registrado"
-              : "Monto registrado",
-        message: "El registro se actualizó correctamente.",
+              : "Movimiento registrado",
+        message: "La pantalla se actualizó con los cálculos del backend.",
         type: "success",
         icon: "success",
         duration: 3000,
       });
+      await refreshBudget();
     } catch (error) {
       show({
-        title: "Error al agregar monto",
-        message: getApiErrorMessage(error, "No se pudo agregar el monto."),
+        title: "Error al registrar movimiento",
+        message: getApiErrorMessage(error, "No se pudo registrar el movimiento."),
         type: "error",
         duration: 5000,
       });
     } finally {
-      setIsExpenseSaving(false);
+      setIsMovementSaving(false);
     }
   };
 
   const handleDeleteItem = async () => {
     if (!budget || !deleteTarget) return;
+    if (isBudgetClosed) {
+      showClosedBudgetWarning();
+      setDeleteTarget(null);
+      return;
+    }
 
     setIsDeletingItem(true);
 
     try {
-      const response = await deleteBudgetLineItem(budget.id, deleteTarget.item.id);
-      hydrateBudget(response.budget);
+      await deleteBudgetLineItem(budget.id, deleteTarget.item.id);
+      await refreshBudget();
       setDeleteTarget(null);
       show({
         title: "Línea eliminada",
-        message: response.message ?? "La línea fue retirada de tu presupuesto.",
+        message: "La línea fue retirada de tu presupuesto.",
         type: "success",
         icon: "success",
         duration: 3500,
@@ -1568,10 +1382,14 @@ function MonthlyBudget() {
   };
 
   const handleDeleteMovement = async (movementId: string) => {
-    if (!budget || budget.is_closed) return;
+    if (!budget) return;
+    if (isBudgetClosed) {
+      showClosedBudgetWarning();
+      return;
+    }
     try {
-      const response = await deleteBudgetMovement(budget.id, movementId);
-      hydrateBudget(response.budget);
+      await deleteBudgetMovement(budget.id, movementId);
+      await refreshBudget();
       show({
         title: "Movimiento eliminado",
         message: "El total real y el estado fueron recalculados.",
@@ -1588,43 +1406,11 @@ function MonthlyBudget() {
     }
   };
 
-  const handleCloseBudget = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    if (!budget) return;
-    const allocations = [
-      { destination: "opening_balance" as const, amount: closeForm.opening_balance },
-      { destination: "saving" as const, amount: closeForm.saving },
-      { destination: "debt_advance" as const, amount: closeForm.debt_advance, debt: closeForm.debt || null },
-    ].filter((allocation) => parseMoney(allocation.amount) > 0);
-    setIsClosing(true);
-    try {
-      const response = await closeMonthlyBudget(budget.id, allocations);
-      hydrateBudget(response.budget);
-      setActiveModal(null);
-      show({
-        title: "Mes cerrado",
-        message: "Se guardó el resumen final y se bloquearon modificaciones.",
-        type: "success",
-        icon: "success",
-        duration: 5000,
-      });
-    } catch (error) {
-      show({
-        title: "No se pudo cerrar el mes",
-        message: getApiErrorMessage(error, "Revisa que la distribución no exceda tu saldo final."),
-        type: "error",
-        duration: 5000,
-      });
-    } finally {
-      setIsClosing(false);
-    }
-  };
-
   const handleReopenBudget = async () => {
     if (!budget || !window.confirm("¿Confirmas reabrir este mes? Las nuevas modificaciones quedarán auditadas.")) return;
     try {
-      const response = await reopenMonthlyBudget(budget.id);
-      hydrateBudget(response.budget);
+      await reopenMonthlyBudget(budget.id);
+      await refreshBudget();
       show({ title: "Mes reabierto", message: "Ya puedes registrar movimientos nuevamente.", type: "success", duration: 3500 });
     } catch (error) {
       show({ title: "No se pudo reabrir", message: getApiErrorMessage(error, "No se pudo reabrir este presupuesto."), type: "error", duration: 5000 });
@@ -1645,334 +1431,36 @@ function MonthlyBudget() {
     setView("board");
   };
 
-  const renderBudgetCard = (
-    section: BudgetSection,
-    item: BudgetLineItem,
-    index: number,
-  ) => {
-    const status = getItemStatus(section, item);
-    const progress = getProgress(item.planned_amount, item.actual_amount);
-    const progressTone = getProgressTone(item.planned_amount, item.actual_amount);
-    const isDebtSection = section.key === "credit";
-    const actualLabel = getActualLabel(section);
-    const remainingLabel = getRemainingLabel(section);
-    const recordLabels = getCardRecordLabels(section);
-    const dueStatus = item.due_date ? getDueStatus(item.due_date, status) : null;
-
     return (
-      <article
-        className={`budget-goal-card section-${section.key} ${status.cardTone}`}
-        key={item.id}
-      >
-        <header className="goal-card-header">
-          <span className={`goal-card-icon icon-${section.key}`} aria-hidden="true">
-            <TablerIcon name={getSectionIcon(section.key)} />
-          </span>
-          <div>
-            <h2>{item.name}</h2>
-            <span>{section.label} - {getTicketKey(section, index)}</span>
-            {item.is_fixed_income ? (
-              <em className="goal-card-badge">Ingreso fijo</em>
-            ) : null}
-            <em className={`budget-status-pill ${status.key}`}>{status.label}</em>
-          </div>
-          <button
-            type="button"
-            className="goal-card-delete"
-            aria-label={`Eliminar ${item.name}`}
-            onClick={() => setDeleteTarget({ item, section })}
-            disabled={Boolean(budget?.is_closed)}
-          >
-            <TablerIcon name="trash" size={20} />
-          </button>
-        </header>
-
-        <strong className="goal-card-amount">
-          {formatMoney(item.planned_amount)}
-        </strong>
-
-        <div className={`goal-progress ${progressTone}`} aria-hidden="true">
-          <span style={{ width: `${progress}%` }} />
-        </div>
-
-        <div className="goal-progress-copy">
-          <span>
-            {actualLabel}{" "}
-            <strong>{formatMoney(item.actual_amount)}</strong>
-          </span>
-          <b>{progress}%</b>
-        </div>
-
-        <dl className="goal-card-meta">
-          <div>
-            <dt>Periodo</dt>
-            <dd>{MONTHS[month - 1]} {year}</dd>
-          </div>
-          <div>
-            <dt>{remainingLabel}</dt>
-            <dd>
-              {formatMoney(
-                Math.max(
-                  0,
-                  parseMoney(item.planned_amount) - parseMoney(item.actual_amount),
-                ),
-              )}
-            </dd>
-          </div>
-          <div>
-            <dt>Variación</dt>
-            <dd className={`budget-variance ${status.key}`}>{status.summary}</dd>
-          </div>
-          {item.due_date && dueStatus ? (
-            <div className="goal-deadline">
-              <dt>Vencimiento</dt>
-              <dd>
-                {formatBudgetDate(item.due_date)}
-                <small className={`due-status ${dueStatus.key}`}>{dueStatus.label}</small>
-              </dd>
-            </div>
-          ) : null}
-          {item.due_date ? (
-            <div>
-              <dt>Alerta</dt>
-              <dd className="goal-reminder">
-                {item.reminder_enabled
-                  ? `${item.reminder_days_before} día(s) antes`
-                  : "Desactivada"}{" "}
-                · {item.priority_label}
-              </dd>
-            </div>
-          ) : null}
-        </dl>
-
-        {isDebtSection ? (
-          <div className="goal-card-debt-panel">
-            <span>Cronograma y pagos</span>
-            <Link to="/debts">
-              <TablerIcon name="credit-card" />
-              Gestionar deuda
-            </Link>
-          </div>
-        ) : (
-          <div className="goal-card-register">
-            <div className="goal-card-register-fields">
-              <label htmlFor={`card-planned-${item.id}`} className={cardErrors[item.id]?.planned ? "has-error" : ""}>
-                {recordLabels.planned}
-                <input
-                  id={`card-planned-${item.id}`}
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={cardAmounts[item.id]?.planned ?? ""}
-                  onChange={(event) =>
-                    handleCardAmountChange(item.id, "planned", event.target.value)
-                  }
-                  placeholder="0.00"
-                  disabled={Boolean(item.source_scheduled_transaction)}
-                  readOnly={Boolean(budget?.is_closed)}
-                />
-                {cardErrors[item.id]?.planned ? (
-                  <p className="field-error">{cardErrors[item.id].planned}</p>
-                ) : null}
-              </label>
-              <label htmlFor={`card-actual-${item.id}`} className={cardErrors[item.id]?.actual ? "has-error" : ""}>
-                {recordLabels.actual}
-                <input
-                  id={`card-actual-${item.id}`}
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  value={cardAmounts[item.id]?.actual ?? ""}
-                  onChange={(event) =>
-                    handleCardAmountChange(item.id, "actual", event.target.value)
-                  }
-                  placeholder="0.00"
-                  disabled={Boolean(budget?.is_closed)}
-                />
-                {cardErrors[item.id]?.actual ? (
-                  <p className="field-error">{cardErrors[item.id].actual}</p>
-                ) : null}
-              </label>
-            </div>
-            <button
-              type="button"
-              onClick={() => handleAddCardAmount(section, item)}
-              disabled={isExpenseSaving || Boolean(budget?.is_closed)}
-            >
-              {recordLabels.button}
-            </button>
-          </div>
-        )}
-        <details className="budget-movement-history">
-          <summary>
-            Movimientos reales <strong>{formatMoney(item.actual_amount)}</strong>
-          </summary>
-          {item.movements.length ? (
-            <ul>
-              {item.movements.map((movement) => (
-                <li key={`${movement.source}-${movement.id}`}>
-                  <div>
-                    <strong>{formatMoney(movement.amount)}</strong>
-                    <span>{formatBudgetDate(movement.date)} · {movement.description || "Sin nota"}</span>
-                  </div>
-                  {movement.editable && !budget?.is_closed ? (
-                    <button type="button" onClick={() => handleDeleteMovement(movement.id)}>
-                      Eliminar
-                    </button>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p>Sin movimientos registrados.</p>
-          )}
-        </details>
-      </article>
-    );
-  };
-  const visibleBudgetTitle =
-    budget?.title?.trim() || `Presupuesto ${MONTHS[month - 1]} ${year}`;
-
-  return (
     <div className="budget-page">
-      <section className="budget-header" aria-labelledby="budget-title">
-        <div className="budget-title-block">
-          <p className="eyebrow">Presupuesto mensual</p>
-          <form className="budget-inline-title" onSubmit={handleTitleSave}>
-            {isTitleEditing ? (
-              <input
-                ref={titleInputRef}
-                id="budget-title"
-                className="budget-title-input"
-                value={budgetTitle}
-                onChange={(event) => setBudgetTitle(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key !== "Escape") return;
-                  setBudgetTitle(budget?.title ?? "");
-                  setIsTitleEditing(false);
-                }}
-                disabled={isTitleSaving}
-                aria-label="Título del presupuesto"
-              />
-            ) : (
-              <>
-                <h1 id="budget-title">{visibleBudgetTitle}</h1>
-                <button
-                  type="button"
-                  className="budget-title-edit"
-                  onClick={() => {
-                    setBudgetTitle(visibleBudgetTitle);
-                    setIsTitleEditing(true);
-                  }}
-                  disabled={!budget || isLoading || Boolean(budget?.is_closed)}
-                  aria-label="Editar título del presupuesto"
-                  title="Editar título"
-                >
-                  <TablerIcon name="pencil" size={18} />
-                </button>
-              </>
-            )}
-            {isTitleSaving ? <span className="budget-title-saving">Guardando...</span> : null}
-          </form>
-          <p className="page-copy">
-            {budget
-              ? `${budget.month_name} ${budget.year}`
-              : `${MONTHS[month - 1]} ${year}`}
-          </p>
-          {budget ? (
-            <span className={`budget-lifecycle ${budget.lifecycle_status}`}>
-              {budget.is_closed ? "Cerrado" : budget.lifecycle_status === "reopened" ? "Reabierto" : "Abierto"}
-            </span>
-          ) : null}
-        </div>
+      <BudgetHeader
+        visibleBudgetTitle={budgetTitle}
+        budgetTitle={budgetTitle}
+        budget={budget}
 
-        <div className="period-control" aria-label="Periodo del presupuesto">
-          <button type="button" onClick={() => handlePeriodMove(-1)}>
-            <TablerIcon name="chevron-left" />
-          </button>
-          <select value={month} onChange={handleMonthChange} aria-label="Mes">
-            {MONTHS.map((label, index) => (
-              <option key={label} value={index + 1}>
-                {label}
-              </option>
-            ))}
-          </select>
-          <input
-            type="number"
-            min="2000"
-            max="2100"
-            value={year}
-            onChange={handleYearChange}
-            aria-label="Año"
-          />
-          <button type="button" onClick={() => handlePeriodMove(1)}>
-            <TablerIcon name="chevron-right" />
-          </button>
-        </div>
-      </section>
 
-      <section className="budget-commandbar" aria-label="Menú de presupuesto">
-        <div className="budget-view-tabs" role="tablist" aria-label="Vista">
-          <button
-            type="button"
-            className={view === "board" ? "active" : ""}
-            onClick={() => setView("board")}
-          >
-            Tarjetas
-          </button>
-          <button
-            type="button"
-            className={view === "list" ? "active" : ""}
-            onClick={() => setView("list")}
-          >
-            Lista
-          </button>
-          <button
-            type="button"
-            className={view === "annual" ? "active" : ""}
-            onClick={() => setView("annual")}
-          >
-            Anual
-          </button>
-        </div>
-        <button
-          type="button"
-          className="budget-replicate-btn"
-          onClick={openReplicateModal}
-          disabled={!budget || isLoading}
-        >
-          <TablerIcon name="copy" size={18} />
-          Replicar presupuesto
-        </button>
-        {budget && view !== "annual" ? (
-          budget.is_closed ? (
-            <button type="button" className="budget-cycle-btn" onClick={handleReopenBudget}>
-              Reabrir mes
-            </button>
-          ) : (
-            <button type="button" className="budget-cycle-btn close" onClick={openCloseModal}>
-              Cerrar mes
-            </button>
-          )
-        ) : null}
-      </section>
+        setBudgetTitle={setBudgetTitle}
+        isTitleEditing={isTitleEditing}
+        setIsTitleEditing={setIsTitleEditing}
+        isTitleSaving={isTitleSaving}
+        handleTitleSave={handleTitleSave}
+        titleInputRef={titleInputRef}
+        month={month}
+        year={year}
+        isLoading={isLoading}
+        handlePeriodMove={handlePeriodMove}
+        handleMonthChange={handleMonthChange}
+        handleYearChange={handleYearChange}
+      />
 
-      {budget && view !== "annual" && budget.alerts.length ? (
-        <section className="budget-alert-center" aria-label="Alertas del mes">
-          <header>
-            <h2>Alertas del mes</h2>
-            <span>{budget.alerts.length}</span>
-          </header>
-          <div>
-            {budget.alerts.map((alert) => (
-              <article className={alert.severity} key={alert.key}>
-                <strong>{alert.title}</strong>
-                <p>{alert.message}</p>
-              </article>
-            ))}
-          </div>
-        </section>
-      ) : null}
+      <BudgetTabs
+        view={view}
+        setView={setView}
+        budget={budget}
+        isLoading={isLoading}
+        openReplicateModal={openReplicateModal}
+        handleReopenBudget={handleReopenBudget}
+      />
       {budget && view !== "annual"
         ? budget.allocations
             .filter((allocation) => allocation.destination === "debt_advance" && allocation.debt)
@@ -1993,174 +1481,26 @@ function MonthlyBudget() {
             ))
         : null}
 
-      {financialControl ? (
+      {budget ? (
         <>
-          <section className="budget-summary-grid control" aria-label="Control financiero mensual">
-            <article className="budget-summary-card income">
-              <span>Ingreso planificado</span>
-              <strong>{formatMoney(financialControl.income.planned)}</strong>
-              <small>Esperado en el mes</small>
-            </article>
-            <article className="budget-summary-card income-real">
-              <span>Ingreso real</span>
-              <strong>{formatMoney(financialControl.income.actual)}</strong>
-              <small>Recibido a la fecha</small>
-            </article>
-            <article className="budget-summary-card bill">
-              <span>Gastos fijos</span>
-              <strong>{formatMoney(financialControl.bills.planned)}</strong>
-              <small>Pagado {formatMoney(financialControl.bills.actual)}</small>
-            </article>
-            <article className="budget-summary-card expense">
-              <span>Gastos variables</span>
-              <strong>{formatMoney(financialControl.expenses.planned)}</strong>
-              <small>Real {formatMoney(financialControl.expenses.actual)}</small>
-            </article>
-            <article className="budget-summary-card credit">
-              <span>Deudas / créditos</span>
-              <strong>{formatMoney(financialControl.credits.planned)}</strong>
-              <small>Pagado {formatMoney(financialControl.credits.actual)}</small>
-            </article>
-            <article className="budget-summary-card reserved">
-              <span>Ahorro / inversión</span>
-              <strong>{formatMoney(financialControl.reserved.planned)}</strong>
-              <small>Reservado real {formatMoney(financialControl.reserved.actual)}</small>
-            </article>
-            <article className="budget-summary-card available-real">
-              <span>Disponible real</span>
-              <strong>{formatMoney(financialControl.availableReal)}</strong>
-              <small>Ingreso real - pagos reales</small>
-            </article>
-            <article className="budget-summary-card projected">
-              <span>Disponible proyectado</span>
-              <strong>{formatMoney(financialControl.availableProjected)}</strong>
-              <small>Al cierre del mes</small>
-            </article>
-          </section>
+          <BudgetSummaryCards summary={summary} formatMoney={formatMoney} />
         
-          {budget && debtRecommendation && view !== "annual" ? (
-            <section className="budget-debt-advisor" aria-label="Capacidad de pago extra">
-              <header className="budget-debt-advisor-header">
-                <div>
-                  <span>Integración con créditos</span>
-                  <h2>Capacidad de pago extra</h2>
-                  <p>
-                    Protege tu liquidez antes de adelantar capital y compara el ahorro estimado.
-                  </p>
-                </div>
-                <div className="budget-advisor-settings">
-                  <label>
-                    Reserva mínima sugerida
-                    <input
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      value={liquidityReserveDraft}
-                      onChange={(event) => setLiquidityReserveDraft(event.target.value)}
-                      onBlur={handleLiquidityReserveBlur}
-                      disabled={isDebtAdviceSaving || budget.is_closed}
-                    />
-                  </label>
-                  <label>
-                    Estrategia
-                    <select
-                      value={budget.debt_payment_strategy}
-                      onChange={handleDebtStrategyChange}
-                      disabled={isDebtAdviceSaving || budget.is_closed}
-                    >
-                      {(Object.keys(DEBT_STRATEGY_LABELS) as DebtPaymentStrategy[]).map(
-                        (strategy) => (
-                          <option key={strategy} value={strategy}>
-                            {DEBT_STRATEGY_LABELS[strategy]}
-                          </option>
-                        ),
-                      )}
-                    </select>
-                  </label>
-                </div>
-              </header>
-
-              <div className="budget-capacity-grid">
-                <article>
-                  <span>Disponible real</span>
-                  <strong>{formatMoney(debtRecommendation.availableReal)}</strong>
-                </article>
-                <article>
-                  <span>Reserva mínima</span>
-                  <strong>{formatMoney(debtRecommendation.minimumReserve)}</strong>
-                </article>
-                <article>
-                  <span>Cuotas pendientes del mes</span>
-                  <strong>{formatMoney(debtRecommendation.pendingRegularPayment)}</strong>
-                </article>
-                <article className="advance">
-                  <span>Disponible para adelantar</span>
-                  <strong>{formatMoney(debtRecommendation.availableForAdvance)}</strong>
-                </article>
-              </div>
-
-              <div className="budget-advisor-content">
-                <article className="monthly-recommendation">
-                  <header>
-                    <h3>Recomendación del mes</h3>
-                    <strong>{DEBT_STRATEGY_LABELS[budget.debt_payment_strategy]}</strong>
-                  </header>
-                  <p>{DEBT_STRATEGY_DESCRIPTIONS[budget.debt_payment_strategy]}</p>
-                  {isDebtAdviceLoading ? (
-                    <p>Analizando créditos y cronogramas...</p>
-                  ) : (
-                    <ol>
-                      <li>Reservar {formatMoney(debtRecommendation.minimumReserve)} como colchón.</li>
-                      <li>
-                        {debtRecommendation.pendingRegularPayment > 0
-                          ? `Separar ${formatMoney(debtRecommendation.pendingRegularPayment)} para cuotas pendientes de este mes.`
-                          : "Tus cuotas registradas de este mes ya no consumen capacidad adicional."}
-                      </li>
-                      <li>
-                        {debtRecommendation.projection
-                          ? `Adelantar ${formatMoney(debtRecommendation.recommendedAdvance)} a ${debtRecommendation.projection.debt.name}.`
-                          : debtRecommendation.targetDebt
-                            ? "No adelantar deuda este mes hasta proteger la reserva y las cuotas pendientes."
-                            : "No hay créditos con cronograma pendiente para adelantar."}
-                      </li>
-                      <li>
-                        Mantener {formatMoney(debtRecommendation.maintainedFreeCash)} libre después del adelanto sugerido.
-                      </li>
-                    </ol>
-                  )}
-                </article>
-
-                {debtRecommendation.projection ? (
-                  <article className="budget-advance-projection">
-                    <h3>
-                      Si adelantas {formatMoney(debtRecommendation.projection.amount)} a{" "}
-                      {debtRecommendation.projection.debt.name}
-                    </h3>
-                    <div>
-                      <p>
-                        <span>Cuotas que reduces</span>
-                        <strong>{debtRecommendation.projection.monthsSaved}</strong>
-                      </p>
-                      <p>
-                        <span>Intereses que ahorras</span>
-                        <strong>{formatMoney(debtRecommendation.projection.interestSavings)}</strong>
-                      </p>
-                      <p>
-                        <span>Nueva fecha estimada de término</span>
-                        <strong>{formatBudgetDate(debtRecommendation.projection.projectedEndDate)}</strong>
-                      </p>
-                    </div>
-                    <small>
-                      Estimación con la TEA registrada, manteniendo la cuota actual y aplicando un abono único.
-                    </small>
-                    <Link to={simulatorRecommendationLink}>
-                      <TablerIcon name="target" />
-                      Ver en simulador de amortización
-                    </Link>
-                  </article>
-                ) : null}
-              </div>
-            </section>
+          {budget && view !== "annual" ? (
+            <BudgetCreditCapacity
+              budget={budget}
+              debtAdvice={budget?.debt_advice}
+              extraPaymentCapacity={extraPaymentCapacity}
+              recommendations={recommendations}
+              isDebtAdviceLoading={isDebtAdviceLoading}
+              isDebtAdviceSaving={isDebtAdviceSaving}
+              liquidityReserveDraft={liquidityReserveDraft}
+              setLiquidityReserveDraft={setLiquidityReserveDraft}
+              handleLiquidityReserveBlur={handleLiquidityReserveBlur}
+              handleDebtStrategyChange={handleDebtStrategyChange}
+              formatMoney={formatMoney}
+              formatBudgetDate={formatBudgetDate}
+              onOpenCreditSimulation={openCreditSimulationModal}
+            />
           ) : null}
         </>
       ) : null}
@@ -2174,269 +1514,73 @@ function MonthlyBudget() {
 
       {!isLoading && budget && view === "board" ? (
         <>
-          <section className="budget-goals-panel" aria-label="Presupuesto por tarjetas">
-            <header className="budget-goals-header">
-              <div>
-                <span>Disponible real hoy</span>
-                <strong>{formatMoney(financialControl?.availableReal ?? 0)}</strong>
-              </div>
-              <button
-                type="button"
-                onClick={openNewLineModal}
-                disabled={budget.is_closed}
-              >
-                Nueva línea
-              </button>
-            </header>
-
-            <div className="budget-goal-grid">
-              {budget.sections.flatMap((section) =>
-                section.items.map((item, index) =>
-                  renderBudgetCard(section, item, index),
-                ),
-              )}
-            </div>
-          </section>
+          <BudgetCardView
+            budget={budget}
+            month={month}
+            year={year}
+            openNewLineModal={openNewLineModal}
+            setDeleteTarget={setDeleteTarget}
+            handleRegisterMovement={openMovementModal}
+            handleDeleteMovement={handleDeleteMovement}
+            availableRealToday={Number(budget?.cash_flow_summary?.available?.real ?? 0)}
+            formatMoney={formatMoney}
+          />
         </>
       ) : null}
 
-      {!isLoading && budget && view === "list" ? (
-        <section className="budget-list-view" aria-label="Lista de presupuesto">
-          <div className="budget-section-rail" role="tablist" aria-label="Secciones">
-            {budget.sections.map((section) => (
-              <button
-                type="button"
-                key={section.key}
-                className={`section-${section.key}${section.key === selectedSectionKey ? " active" : ""}`}
-                onClick={() => setSelectedSectionKey(section.key)}
-              >
-                <span>{section.label}</span>
-                <strong>{formatMoney(section.planned_total)}</strong>
-                <small>Real {formatMoney(section.actual_total)}</small>
-              </button>
-            ))}
-          </div>
-
-          <div className="budget-table-wrap">
-            <table className="budget-table">
-              <thead>
-                <tr>
-                  <th>Línea</th>
-                  <th>Planificado</th>
-                  <th>Real</th>
-                  <th>Diferencia</th>
-                  <th>Estado</th>
-                  <th>Vencimiento</th>
-                  <th>Prioridad / recordatorio</th>
-                  <th>Avance</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(selectedSection?.items ?? []).map((item, index) => {
-                  const draft = itemDrafts[item.id];
-                  const progress = getProgress(item.planned_amount, item.actual_amount);
-                  const status = selectedSection
-                    ? getItemStatus(selectedSection, item)
-                    : null;
-                  const dueStatus =
-                    status && item.due_date ? getDueStatus(item.due_date, status) : null;
-
-                  return (
-                    <tr key={item.id}>
-                      <td>
-                        <span className="table-ticket-key">
-                          {selectedSection
-                            ? getTicketKey(selectedSection, index)
-                            : "PRE-00"}
-                        </span>
-                        <input
-                          value={draft?.name ?? item.name}
-                          onChange={(event) =>
-                            handleDraftChange(item.id, "name", event.target.value)
-                          }
-                          onBlur={() => handleListItemBlur(item, "name")}
-                          disabled={Boolean(item.source_scheduled_transaction) || budget.is_closed}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          value={draft?.planned_amount ?? item.planned_amount}
-                          onChange={(event) =>
-                            handleDraftChange(
-                              item.id,
-                              "planned_amount",
-                              event.target.value,
-                            )
-                          }
-                          onBlur={() => handleListItemBlur(item, "planned_amount")}
-                          disabled={Boolean(item.source_scheduled_transaction) || budget.is_closed}
-                        />
-                      </td>
-                      <td>
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          value={item.actual_amount}
-                          disabled
-                          title="Se calcula desde el historial de movimientos"
-                        />
-                      </td>
-                      <td>{formatMoney(item.difference)}</td>
-                      <td>
-                        {status ? (
-                          <>
-                            <span className={`budget-status-pill ${status.key}`}>
-                              {status.label}
-                            </span>
-                            <small className="table-status-copy">{status.summary}</small>
-                          </>
-                        ) : null}
-                      </td>
-                      <td className="budget-date-cell">
-                        <input
-                          type="date"
-                          value={draft?.due_date ?? item.due_date ?? ""}
-                          onChange={(event) =>
-                            handleDraftChange(item.id, "due_date", event.target.value)
-                          }
-                          onBlur={() => handleListItemBlur(item, "due_date")}
-                          disabled={
-                            Boolean(item.source_scheduled_transaction) ||
-                            selectedSection?.key === "credit" ||
-                            budget.is_closed
-                          }
-                        />
-                        {dueStatus ? (
-                          <small className={`due-status ${dueStatus.key}`}>
-                            {dueStatus.label}
-                          </small>
-                        ) : null}
-                      </td>
-                      <td className="budget-alert-cell">
-                        <select
-                          aria-label={`Prioridad de ${item.name}`}
-                          value={item.priority}
-                          disabled={budget.is_closed}
-                          onChange={(event) =>
-                            handleItemManagementChange(item, {
-                              priority: event.target.value as "low" | "medium" | "high",
-                            })
-                          }
-                        >
-                          <option value="low">Baja</option>
-                          <option value="medium">Media</option>
-                          <option value="high">Alta</option>
-                        </select>
-                        <label>
-                          <input
-                            type="checkbox"
-                            checked={item.reminder_enabled}
-                            disabled={budget.is_closed}
-                            onChange={(event) =>
-                              handleItemManagementChange(item, {
-                                reminder_enabled: event.target.checked,
-                              })
-                            }
-                          />
-                          Recordar
-                        </label>
-                        {item.reminder_enabled ? (
-                          <input
-                            className="reminder-days-input"
-                            type="number"
-                            min="0"
-                            max="31"
-                            value={item.reminder_days_before}
-                            disabled={budget.is_closed}
-                            onChange={(event) =>
-                              handleItemManagementChange(item, {
-                                reminder_days_before: Number(event.target.value) || 0,
-                              })
-                            }
-                            aria-label={`Días antes para ${item.name}`}
-                          />
-                        ) : null}
-                      </td>
-                      <td>
-                        <span className={`table-progress ${getProgressTone(item.planned_amount, item.actual_amount)}`}>
-                          <i style={{ width: `${progress}%` }} />
-                        </span>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        </section>
-      ) : null}
-
       {!isLoading && view === "annual" ? (
-        <section className="annual-budget-view" aria-label="Resumen anual">
-          {isAnnualLoading ? (
-            <div className="budget-loading inline">
-              <div className="spinner"></div>
-              <p>Cargando resumen anual...</p>
-            </div>
-          ) : null}
-
-          {annualBudget ? (
-            <>
-              <div className="annual-total-grid">
-                <article>
-                  <span>Ingreso anual</span>
-                  <strong>{formatMoney(annualBudget.totals.income.planned)}</strong>
-                  <small>Real {formatMoney(annualBudget.totals.income.actual)}</small>
-                </article>
-                <article>
-                  <span>Balance anual</span>
-                  <strong>
-                    {formatMoney(annualBudget.totals.cash_balance.planned)}
-                  </strong>
-                  <small>
-                    Real {formatMoney(annualBudget.totals.cash_balance.actual)}
-                  </small>
-                </article>
-                <article>
-                  <span>Neto anual</span>
-                  <strong>{formatMoney(annualBudget.totals.net_income.planned)}</strong>
-                  <small>Real {formatMoney(annualBudget.totals.net_income.actual)}</small>
-                </article>
-              </div>
-
-              <div className="annual-month-grid">
-                {annualBudget.months.map((item) => (
-                  <button
-                    type="button"
-                    className={`${item.month === month ? "active " : ""}${item.health_tone}`}
-                    key={item.month}
-                    onClick={() => jumpToAnnualMonth(item.month)}
-                  >
-                    <span>{item.month_name}</span>
-                    <strong>{formatMoney(item.cash_balance.planned)}</strong>
-                    <small>Neto {formatMoney(item.net_income.planned)}</small>
-                    <em>
-                      {item.lifecycle_status === "closed"
-                        ? "Cerrado"
-                        : item.health_tone === "future"
-                          ? "Futuro"
-                          : item.budget_id
-                            ? "Abierto"
-                            : "Sin abrir"}
-                    </em>
-                  </button>
-                ))}
-              </div>
-            </>
-          ) : null}
-        </section>
+        <BudgetAnnualView
+          isAnnualLoading={isAnnualLoading}
+          annualBudget={annualBudget ?? null}
+          month={month}
+          jumpToAnnualMonth={jumpToAnnualMonth}
+          formatMoney={formatMoney}
+        />
       ) : null}
 
-      {activeModal && budget ? (
+      {activeModal === "movement" && budget && movementTarget ? (
+        <BudgetMovementModal
+          target={movementTarget}
+          form={movementForm}
+          errors={movementErrors}
+          isSaving={isMovementSaving}
+          isBudgetClosed={Boolean(budget.is_closed)}
+          isFullPayment={isFullMovementPayment}
+          onFullPaymentChange={(checked) => {
+            setIsFullMovementPayment(checked);
+            setMovementErrors({});
+          }}
+          onChange={handleMovementFormChange}
+          onCancel={() => {
+            if (isMovementSaving) return;
+            setActiveModal(null);
+            setMovementTarget(null);
+            setIsFullMovementPayment(false);
+            setMovementErrors({});
+          }}
+          onSubmit={handleSaveMovement}
+        />
+      ) : null}
+
+      {activeModal === "credit-simulation" ? (
+        <CreditSimulationModal
+          debts={budgetDebts}
+          form={creditSimulationForm}
+          errors={creditSimulationErrors}
+          preview={creditSimulationPreview}
+          isSimulating={isCreditSimulating}
+          onChange={handleCreditSimulationChange}
+          onCancel={() => {
+            if (isCreditSimulating) return;
+            setActiveModal(null);
+            setCreditSimulationPreview(null);
+            setCreditSimulationErrors({});
+          }}
+          onSubmit={handleCreditSimulationSubmit}
+        />
+      ) : null}
+
+      {activeModal && activeModal !== "movement" && activeModal !== "close" && activeModal !== "credit-simulation" && budget ? (
         <div className="budget-modal-backdrop" role="presentation">
           <section
             className={`budget-modal${activeModal === "replicate" ? " budget-modal-wide" : ""}`}
@@ -2448,8 +1592,6 @@ function MonthlyBudget() {
               <h2 id="budget-modal-title">
                 {activeModal === "replicate"
                   ? "Replicar presupuesto"
-                  : activeModal === "close"
-                    ? `Cerrar ${budget.month_name} ${budget.year}`
                   : isDebtNewItem
                     ? "Nueva deuda"
                     : "Nueva línea"}
@@ -2462,69 +1604,6 @@ function MonthlyBudget() {
                 <TablerIcon name="x" />
               </button>
             </header>
-
-            {activeModal === "close" ? (
-              <form className="budget-modal-form budget-close-form" onSubmit={handleCloseBudget}>
-                <p>
-                  Al cerrar se guardará un resumen final y se bloquearán líneas y movimientos.
-                  Distribuye solo el saldo que quieras proyectar al siguiente mes.
-                </p>
-                <label>
-                  Como saldo inicial
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={closeForm.opening_balance}
-                    onChange={(event) => setCloseForm((current) => ({ ...current, opening_balance: event.target.value }))}
-                    placeholder="0.00"
-                  />
-                </label>
-                <label>
-                  Como ahorro planificado
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={closeForm.saving}
-                    onChange={(event) => setCloseForm((current) => ({ ...current, saving: event.target.value }))}
-                    placeholder="0.00"
-                  />
-                </label>
-                <label>
-                  Reservar para adelanto de deuda
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={closeForm.debt_advance}
-                    onChange={(event) => setCloseForm((current) => ({ ...current, debt_advance: event.target.value }))}
-                    placeholder="0.00"
-                  />
-                </label>
-                {parseMoney(closeForm.debt_advance) > 0 ? (
-                  <label>
-                    Crédito a simular después del cierre
-                    <select
-                      value={closeForm.debt}
-                      onChange={(event) => setCloseForm((current) => ({ ...current, debt: event.target.value }))}
-                      required
-                    >
-                      <option value="">Seleccionar deuda</option>
-                      {budgetDebts.map((debt) => (
-                        <option value={debt.id} key={debt.id}>{debt.name}</option>
-                      ))}
-                    </select>
-                  </label>
-                ) : null}
-                <small>
-                  La reserva para deuda no ejecuta el pago; debes confirmarlo explícitamente en el simulador.
-                </small>
-                <button type="submit" className="budget-panel-action" disabled={isClosing}>
-                  {isClosing ? "Cerrando..." : "Guardar cierre del mes"}
-                </button>
-              </form>
-            ) : null}
 
             {activeModal === "replicate" ? (
               <form
@@ -2648,16 +1727,22 @@ function MonthlyBudget() {
                 </p>
                 <fieldset className="budget-replicate-options">
                   <legend>Copiar estructura prevista</legend>
-                  {[
-                    ["copy_planned_amounts", "Montos planificados"],
-                    ["copy_categories", "Categorías"],
-                    ["copy_due_dates", "Fechas de vencimiento"],
-                    ["copy_advisor_settings", "Reserva y estrategia"],
-                  ].map(([field, label]) => (
-                    <label key={field}>
+                  <div className="replicate-option-grid">
+                    {REPLICATE_OPTION_CARDS.map(({ field, title, description, locked }) => {
+                      const checked = locked
+                        ? false
+                        : Boolean(replicateForm[field as keyof ReplicateBudgetForm]);
+
+                      return (
+                    <label
+                      key={field}
+                      className={`replicate-option-card${checked ? " selected" : ""}${locked ? " is-locked" : ""}`}
+                    >
                       <input
+                        className="replicate-option-input"
                         type="checkbox"
-                        checked={replicateForm[field as keyof ReplicateBudgetForm] as boolean}
+                        checked={checked}
+                        disabled={locked}
                         onChange={(event) =>
                           setReplicateForm((current) => ({
                             ...current,
@@ -2665,9 +1750,16 @@ function MonthlyBudget() {
                           }))
                         }
                       />
-                      {label}
+                      <span className="replicate-option-control" aria-hidden="true" />
+                      <span className="replicate-option-copy">
+                        <strong>{title}</strong>
+                        <small>{description}</small>
+                      </span>
+                      {locked ? <em>Seguro</em> : null}
                     </label>
-                  ))}
+                      );
+                    })}
+                  </div>
                 </fieldset>
                 <button
                   type="submit"
@@ -2702,7 +1794,7 @@ function MonthlyBudget() {
                     name="name"
                     value={newItemForm.name}
                     onChange={handleNewItemChange}
-                    placeholder={isDebtNewItem ? "Ej. Préstamo personal BCP" : "Ej. Educación"}
+                    placeholder={isDebtNewItem ? "Ej. Préstamo personal" : "Ej. Educación"}
                   />
                   {newItemTouched.name && newItemFormErrors.name ? (
                     <p className="field-error">{newItemFormErrors.name}</p>
@@ -2734,49 +1826,11 @@ function MonthlyBudget() {
                       >
                         {debtTypes.map((type) => (
                           <option key={type.id} value={type.id}>
-                            {type.name}
+                            {type.code === "MICRO_LOAN" ? "Microprestamo / prestamo app" : type.name}
                           </option>
                         ))}
                       </select>
                     </label>
-                    <label>
-                      TEA
-                      <input
-                        type="number"
-                        min="0"
-                        step="0.0001"
-                        name="annual_interest_rate"
-                        value={debtBudgetForm.annual_interest_rate}
-                        onChange={handleDebtBudgetChange}
-                        placeholder="0"
-                      />
-                    </label>
-                    <div className="budget-debt-grid">
-                      <label>
-                        Seguro anual
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.0001"
-                          name="insurance_annual_rate"
-                          value={debtBudgetForm.insurance_annual_rate}
-                          onChange={handleDebtBudgetChange}
-                          placeholder="0"
-                        />
-                      </label>
-                      <label>
-                        Cargo por cuota
-                        <input
-                          type="number"
-                          min="0"
-                          step="0.01"
-                          name="fee_amount"
-                          value={debtBudgetForm.fee_amount}
-                          onChange={handleDebtBudgetChange}
-                          placeholder="0.00"
-                        />
-                      </label>
-                    </div>
                     <label>
                       Desembolso
                       <input
@@ -2786,19 +1840,196 @@ function MonthlyBudget() {
                         onChange={handleDebtBudgetChange}
                       />
                     </label>
-                    {selectedDebtType?.generates_schedule ? (
-                      <label className="budget-debt-check">
-                        <input
-                          type="checkbox"
-                          name="generate_schedule"
-                          checked={debtBudgetForm.generate_schedule}
-                          onChange={handleDebtBudgetChange}
-                        />
-                        <span>Generar cronograma de cuotas</span>
-                      </label>
-                    ) : null}
-                    {shouldGenerateDebtSchedule ? (
+                    {isMicroLoanNewItem ? (
                       <>
+                        <label>
+                          Entidad / app
+                          <input
+                            name="provider_name"
+                            value={debtBudgetForm.provider_name}
+                            onChange={handleDebtBudgetChange}
+                            placeholder="Entidad libre"
+                          />
+                        </label>
+                        <label>
+                          Monto total a pagar
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.01"
+                            name="total_repayment_amount"
+                            value={debtBudgetForm.total_repayment_amount}
+                            onChange={handleDebtBudgetChange}
+                            placeholder="0.00"
+                          />
+                        </label>
+                        <div className="budget-debt-grid">
+                          <label>
+                            TCEA
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.0001"
+                              name="tcea"
+                              value={debtBudgetForm.tcea}
+                              onChange={handleDebtBudgetChange}
+                              placeholder="0"
+                            />
+                          </label>
+                          <label>
+                            TCEM
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.0001"
+                              name="tcem"
+                              value={debtBudgetForm.tcem}
+                              onChange={handleDebtBudgetChange}
+                              placeholder="0"
+                            />
+                          </label>
+                        </div>
+                        <div className="budget-debt-grid">
+                          <label>
+                            Penalidad fija
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              name="late_fee_amount"
+                              value={debtBudgetForm.late_fee_amount}
+                              onChange={handleDebtBudgetChange}
+                              placeholder="0.00"
+                            />
+                          </label>
+                          <label>
+                            Penalidad diaria
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.0001"
+                              name="late_fee_daily_rate"
+                              value={debtBudgetForm.late_fee_daily_rate}
+                              onChange={handleDebtBudgetChange}
+                              placeholder="0"
+                            />
+                          </label>
+                        </div>
+                        <label>
+                          Fecha de vencimiento
+                          <input
+                            type="date"
+                            name="due_date"
+                            value={debtBudgetForm.due_date}
+                            onChange={handleDebtBudgetChange}
+                          />
+                        </label>
+                        <label>
+                          Tipo de pago
+                          <select
+                            name="payment_mode"
+                            value={debtBudgetForm.payment_mode}
+                            onChange={handleDebtBudgetChange}
+                          >
+                            <option value="SINGLE_PAYMENT">Pago unico</option>
+                            <option value="INSTALLMENTS">Cuotas</option>
+                          </select>
+                        </label>
+                        {debtBudgetForm.payment_mode === "INSTALLMENTS" ? (
+                          <div className="budget-debt-grid">
+                            <label>
+                              Frecuencia
+                              <select
+                                name="payment_frequency"
+                                value={debtBudgetForm.payment_frequency}
+                                onChange={handleDebtBudgetChange}
+                              >
+                                <option value="">Selecciona</option>
+                                <option value="DAILY">Diario</option>
+                                <option value="WEEKLY">Semanal</option>
+                                <option value="BIWEEKLY">Quincenal</option>
+                                <option value="MONTHLY">Mensual</option>
+                              </select>
+                            </label>
+                            <label>
+                              Numero de cuotas
+                              <input
+                                type="number"
+                                min="1"
+                                step="1"
+                                name="total_installments"
+                                value={debtBudgetForm.total_installments}
+                                onChange={handleDebtBudgetChange}
+                              />
+                            </label>
+                          </div>
+                        ) : null}
+                      </>
+                    ) : (
+                      <>
+                        <label>
+                          TEA
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.0001"
+                            name="annual_interest_rate"
+                            value={debtBudgetForm.annual_interest_rate}
+                            onChange={handleDebtBudgetChange}
+                            placeholder="0"
+                          />
+                        </label>
+                        <label>
+                          TCEA
+                          <input
+                            type="number"
+                            min="0"
+                            step="0.0001"
+                            name="tcea"
+                            value={debtBudgetForm.tcea}
+                            onChange={handleDebtBudgetChange}
+                            placeholder="Se calcula al simular o puedes editarla"
+                          />
+                        </label>
+                        <div className="budget-debt-grid">
+                          <label>
+                            Seguro anual
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.0001"
+                              name="insurance_annual_rate"
+                              value={debtBudgetForm.insurance_annual_rate}
+                              onChange={handleDebtBudgetChange}
+                              placeholder="0"
+                            />
+                          </label>
+                          <label>
+                            Cargo por cuota
+                            <input
+                              type="number"
+                              min="0"
+                              step="0.01"
+                              name="fee_amount"
+                              value={debtBudgetForm.fee_amount}
+                              onChange={handleDebtBudgetChange}
+                              placeholder="0.00"
+                            />
+                          </label>
+                        </div>
+                        {selectedDebtType?.generates_schedule ? (
+                          <label className="budget-debt-check">
+                            <input
+                              type="checkbox"
+                              name="generate_schedule"
+                              checked={debtBudgetForm.generate_schedule}
+                              onChange={handleDebtBudgetChange}
+                            />
+                            <span>Generar cronograma de cuotas</span>
+                          </label>
+                        ) : null}
+                        {shouldGenerateDebtSchedule ? (
+                          <>
                         <div className="budget-debt-grid">
                           <label>
                             Cuotas
@@ -2850,7 +2081,7 @@ function MonthlyBudget() {
                             </div>
                             <div>
                               <span>TCEA</span>
-                              <strong>{debtSchedulePreview.tcea}%</strong>
+                              <strong>{debtBudgetForm.tcea || debtSchedulePreview.tcea}%</strong>
                             </div>
                             <div>
                               <span>Seguro/cargos</span>
@@ -2868,8 +2099,10 @@ function MonthlyBudget() {
                             </div>
                           </div>
                         ) : null}
+                          </>
+                        ) : null}
                       </>
-                    ) : null}
+                    )}
                     <p className="budget-debt-hint">
                       Deudas vinculadas a Créditos del presupuesto.
                     </p>
@@ -2882,6 +2115,20 @@ function MonthlyBudget() {
                 {!isDebtNewItem && !selectedNewItemSection?.is_income ? (
                   <fieldset className="budget-management-fields">
                     <legend>Vencimiento y alerta</legend>
+                    <label>
+                      Comportamiento del monto
+                      <select
+                        name="amount_behavior"
+                        value={newItemForm.amount_behavior}
+                        onChange={handleNewItemChange}
+                      >
+                        {AMOUNT_BEHAVIOR_OPTIONS.map((option) => (
+                          <option key={option.value} value={option.value}>
+                            {option.label}
+                          </option>
+                        ))}
+                      </select>
+                    </label>
                     <div>
                       <label>
                         Fecha de vencimiento

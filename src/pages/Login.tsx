@@ -2,7 +2,6 @@ import { type FormEvent, useState } from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import AuthInput from "../components/AuthInput";
 import AuthShell from "../components/AuthShell";
-import GoogleAuthButton from "../components/GoogleAuthButton";
 import { getApiErrorMessage, login } from "../utils/api";
 import { useToast } from "../components/Toast/useToast";
 import {
@@ -96,6 +95,7 @@ function Login() {
         message: errorMsg,
         type: "error",
         duration: 5000,
+        position: 'top-right'
       });
     } finally {
       setIsSubmitting(false);
@@ -104,25 +104,20 @@ function Login() {
 
   return (
     <AuthShell
+      variant="login"
       titleId="login-title"
-      title="Iniciar sesión"
-      description="Vuelve a tu presupuesto personal para revisar gastos, ingresos y metas sin perder de vista lo importante."
-      story="La app te ayuda a cuidar tu dinero día a día: organiza tus movimientos, muestra tu avance y te da claridad antes de tomar decisiones."
-      storyAuthor="Presupuesto personal"
-      storyRole="Cuidado diario de tus finanzas"
+      title="Tu dinero, en un solo lugar"
+      description="Inicia sesión para revisar tu presupuesto, registrar pagos y seguir tus metas financieras."
+      story="Decide con claridad antes de gastar."
+      storyAuthor="Control financiero diario"
+      storyRole="Rédito reúne tu presupuesto, deudas, cuentas y objetivos para mostrarte qué puedes hacer con tu dinero."
       footer={
         <>
-          ¿Aún no tienes cuenta? <Link to="/signup">Crear cuenta</Link>
+          ¿Todavía no tienes cuenta? <Link to="/signup">Crear una cuenta</Link>
         </>
       }
     >
       <form className="auth-form" onSubmit={handleSubmit} noValidate>
-        <GoogleAuthButton>Iniciar con Google</GoogleAuthButton>
-
-        <div className="auth-divider" aria-hidden="true">
-          <span>O</span>
-        </div>
-
         <AuthInput
           id="login-email"
           name="email"
@@ -166,7 +161,7 @@ function Login() {
           type="submit"
           disabled={isSubmitting}
         >
-          {isSubmitting ? "Ingresando..." : "Entrar"}
+          {isSubmitting ? "Ingresando..." : "Ingresar a mi cuenta"}
         </button>
       </form>
     </AuthShell>

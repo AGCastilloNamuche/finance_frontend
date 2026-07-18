@@ -2,13 +2,14 @@ import { type FormEvent, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import AuthInput from "../components/AuthInput";
 import AuthShell from "../components/AuthShell";
-import GoogleAuthButton from "../components/GoogleAuthButton";
+import CountryPhoneInput from "../components/CountryPhoneInput";
 import { getApiErrorMessage, signup } from "../utils/api";
 import { useToast } from "../components/Toast/useToast";
 import {
   getEmailFieldError,
   getRequiredFieldError,
 } from "../utils/formValidation";
+import { getPhoneFieldError } from "../utils/phoneValidation";
 
 type SignupForm = {
   first_name: string;
@@ -50,7 +51,7 @@ function Signup() {
     first_name: getRequiredFieldError(form.first_name),
     last_name: getRequiredFieldError(form.last_name),
     password: getRequiredFieldError(form.password),
-    phone: getRequiredFieldError(form.phone),
+    phone: getPhoneFieldError(form.phone),
   };
 
   const getVisibleError = (field: SignupField) =>
@@ -121,25 +122,20 @@ function Signup() {
 
   return (
     <AuthShell
+      variant="signup"
       titleId="signup-title"
-      title="Crear cuenta"
-      description="Empieza tu presupuesto personal con una cuenta lista para ordenar ingresos, gastos y objetivos de ahorro."
-      story="Crea tu espacio financiero y convierte tus hábitos en información clara. La app te acompaña para cuidar cada pago, cada meta y cada decisión."
-      storyAuthor="Nuevo presupuesto"
-      storyRole="Tu plan financiero desde el primer día"
+      title="Empieza a ordenar tus finanzas"
+      description="Crea tu cuenta para planificar ingresos, controlar gastos y avanzar hacia tus metas desde un solo lugar."
+      story="Tu plan financiero comienza hoy."
+      storyAuthor="Una vista completa de tu dinero"
+      storyRole="Define tu presupuesto, registra lo que realmente gastas y recibe una lectura clara de tu situación financiera."
       footer={
         <>
-          ¿Ya tienes cuenta? <Link to="/login">Iniciar sesión</Link>
+          ¿Ya tienes una cuenta? <Link to="/login">Iniciar sesión</Link>
         </>
       }
     >
       <form className="auth-form signup-form" onSubmit={handleSubmit} noValidate>
-        <GoogleAuthButton>Registrarme con Google</GoogleAuthButton>
-
-        <div className="auth-divider" aria-hidden="true">
-          <span>O</span>
-        </div>
-
         <div className="auth-field-grid">
           <AuthInput
             id="signup-first-name"
@@ -175,18 +171,17 @@ function Signup() {
         </div>
 
         <div className="auth-field-grid">
-          <AuthInput
+          <CountryPhoneInput
             id="signup-phone"
             name="phone"
             label="Teléfono"
-            type="tel"
-            autoComplete="tel"
-            placeholder="Número de contacto"
             value={form.phone}
             error={getVisibleError("phone")}
+            defaultCountry="PE"
+            required
             onBlur={() => markFieldAsTouched("phone")}
             onFocus={() => markFieldAsTouched("phone")}
-            onChange={(event) => handleFieldChange("phone", event.target.value)}
+            onChange={(value) => handleFieldChange("phone", value)}
           />
 
           <AuthInput
@@ -241,7 +236,7 @@ function Signup() {
           type="submit"
           disabled={isSubmitting}
         >
-          {isSubmitting ? "Registrando..." : "Registrarme"}
+          {isSubmitting ? "Creando cuenta..." : "Crear mi cuenta"}
         </button>
       </form>
     </AuthShell>

@@ -1,14 +1,28 @@
+import { lazy, Suspense, type ReactNode } from "react";
 import { createBrowserRouter, Navigate, RouterProvider, Outlet } from "react-router-dom";
 import AuthLayout from "../../layouts/AuthLayout";
 import DefaultLayout from "../../layouts/DefaultLayout";
-import Debts from "../../pages/Debts";
-import Home from "../../pages/Home";
 import Login from "../../pages/Login";
-import MonthlyBudget from "../../pages/MonthlyBudget";
 import ResetPassword from "../../pages/ResetPassword";
-import Signup from "../../pages/Signup";
 import Onboarding from "../../pages/Onboarding";
 import { AuthGuard, GuestGuard } from "./guards";
+
+const Accounts = lazy(() => import("../../pages/Accounts"));
+const CreditProfile = lazy(() => import("../../pages/CreditProfile"));
+const Debts = lazy(() => import("../../pages/Debts"));
+const Home = lazy(() => import("../../pages/Home"));
+const Investments = lazy(() => import("../../pages/Investments"));
+const Integrations = lazy(() => import("../../pages/Integrations"));
+const MovementReview = lazy(() => import("../../pages/MovementReview"));
+const MonthlyBudget = lazy(() => import("../../pages/MonthlyBudget"));
+const Savings = lazy(() => import("../../pages/Savings"));
+const Signup = lazy(() => import("../../pages/Signup"));
+
+const withSuspense = (element: ReactNode) => (
+  <Suspense fallback={<div className="route-loading">Cargando...</div>}>
+    {element}
+  </Suspense>
+);
 
 const router = createBrowserRouter([
   {
@@ -28,7 +42,7 @@ const router = createBrowserRouter([
       },
       {
         path: "/signup",
-        element: <Signup />,
+        element: withSuspense(<Signup />),
       },
       {
         path: "/reset-password",
@@ -52,15 +66,39 @@ const router = createBrowserRouter([
         children: [
           {
             path: "/home",
-            element: <Home />,
+            element: withSuspense(<Home />),
           },
           {
             path: "/budget/monthly",
-            element: <MonthlyBudget />,
+            element: withSuspense(<MonthlyBudget />),
           },
           {
             path: "/debts",
-            element: <Debts />,
+            element: withSuspense(<Debts />),
+          },
+          {
+            path: "/accounts",
+            element: withSuspense(<Accounts />),
+          },
+          {
+            path: "/savings",
+            element: withSuspense(<Savings />),
+          },
+          {
+            path: "/investments",
+            element: withSuspense(<Investments />),
+          },
+          {
+            path: "/credit-profile",
+            element: withSuspense(<CreditProfile />),
+          },
+          {
+            path: "/settings",
+            element: withSuspense(<Integrations />),
+          },
+          {
+            path: "/movement-review/:candidateId",
+            element: withSuspense(<MovementReview />),
           },
         ],
       },

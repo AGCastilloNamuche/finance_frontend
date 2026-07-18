@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
 
 :root {
   --text: #3e4a5b;
@@ -44,14 +45,14 @@
   --text: #e2e8f0;
   --text-muted: #94a3b8;
   --text-strong: #f8fafc;
-  --bg: #0f0f0f;          /* Fondo gris oscuro corporativo */
+  --bg: #2b2b2e;          /* Fondo gris oscuro corporativo */
   --surface: #1e1e21;     /* Superficie gris oscuro más profunda */
   --surface-soft: #27272a;
   --border: #3a3a3c;
   --accent: #00d2c4;      /* Turquesa vibrante */
   --accent-soft: rgba(0, 210, 196, 0.16);
   --shadow: 0 14px 38px rgba(0, 0, 0, 0.45);
-  --modern-bg: #0f0f0f;
+  --modern-bg: #2b2b2e;
   --modern-surface: rgba(30, 30, 33, 0.94);
   --modern-surface-solid: #1e1e21;
   --modern-surface-soft: #27272a;
@@ -72,14 +73,14 @@
     --text: #e2e8f0;
     --text-muted: #94a3b8;
     --text-strong: #f8fafc;
-    --bg: #0f0f0f;
+    --bg: #2b2b2e;
     --surface: #1e1e21;
     --surface-soft: #27272a;
     --border: #3a3a3c;
     --accent: #00d2c4;
     --accent-soft: rgba(0, 210, 196, 0.16);
     --shadow: 0 14px 38px rgba(0, 0, 0, 0.45);
-    --modern-bg: #0f0f0f;
+    --modern-bg: #2b2b2e;
     --modern-surface: rgba(30, 30, 33, 0.94);
     --modern-surface-solid: #1e1e21;
     --modern-surface-soft: #27272a;
@@ -142,4 +143,82 @@ a {
   h1 {
     font-size: 2.25rem;
   }
+}
+
+/* Risk level badges for Micro loans */
+.risk-badge {
+  display: inline-block;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  font-size: 0.75rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  text-align: center;
+}
+.risk-medium {
+  background-color: rgba(245, 158, 11, 0.15);
+  color: rgb(217, 119, 6);
+}
+.risk-high {
+  background-color: rgba(239, 68, 68, 0.15);
+  color: rgb(220, 38, 38);
+}
+.risk-very_high {
+  background-color: rgba(220, 38, 38, 0.15);
+  color: rgb(185, 28, 28);
+}
+.risk-critical {
+  background-color: rgba(153, 27, 27, 0.15);
+  color: rgb(153, 27, 27);
+  box-shadow: 0 0 0 1px rgba(153, 27, 27, 0.2);
+  animation: pulse-risk-critical 2s infinite;
+}
+@keyframes pulse-risk-critical {
+  0% { box-shadow: 0 0 0 0 rgba(153, 27, 27, 0.4); }
+  70% { box-shadow: 0 0 0 5px rgba(153, 27, 27, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(153, 27, 27, 0); }
+}
+
+.micro-loan-card strong {
+  font-size: 1.6rem !important;
+}
+
+.text-danger {
+  color: #ef4444;
+}
+.font-semibold {
+  font-weight: 600;
+}
+
+/* Micro loan critical warning */
+.micro-loan-critical-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  background-color: rgba(153, 27, 27, 0.12);
+  border: 1px solid rgba(153, 27, 27, 0.3);
+  border-radius: 8px;
+  padding: 12px 16px;
+  margin-bottom: 20px;
+  color: #ffe3e3;
+  font-size: 0.875rem;
+}
+.micro-loan-critical-warning svg {
+  color: #ef4444;
+  flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin-top: 2px;
+}
+.micro-loan-critical-warning strong {
+  display: block;
+  font-weight: 600;
+  margin-bottom: 4px;
+  color: #ff4d51;
+}
+.micro-loan-critical-warning p {
+  margin: 0;
+  line-height: 1.4;
+  color: #ff565b;
 }

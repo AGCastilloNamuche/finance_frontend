@@ -1,6 +1,16 @@
 import { type ReactNode } from "react";
 import { Link } from "react-router-dom";
+
+import mascLogin from "../assets/masc_redito_login.png";
+import mascOnboardingBudget from "../assets/masc_redito_onboarding_1.png";
+import mascOnboardingBanks from "../assets/masc_redito_onboarding_2.png";
+import mascOnboardingGmail from "../assets/masc_redito_onboarding_3.png";
+import mascOnboardingWhatsapp from "../assets/masc_redito_onboarding_4.png";
+import mascResetPassword from "../assets/masc_redito_reset_password.png";
+import mascSignup from "../assets/masc_redito_signup.png";
 import BrandLogo from "./BrandLogo";
+
+export type AuthVariant = "login" | "signup" | "reset" | "budget" | "banks" | "gmail" | "telegram";
 
 type AuthShellProps = {
   children: ReactNode;
@@ -11,114 +21,66 @@ type AuthShellProps = {
   storyRole: string;
   title: string;
   titleId: string;
+  variant: AuthVariant;
+  logoTo?: string;
+  visualBanks?: Array<{
+    brand_color: string;
+    code: string;
+    id: string;
+    logo_url: string;
+    name: string;
+  }>;
 };
 
-function BudgetIllustration() {
+const variantCopy: Record<AuthVariant, { kicker: string; illustration: string }> = {
+  login: {
+    kicker: "Bienvenido de nuevo",
+    illustration: "Panel financiero personal con presupuesto y movimientos",
+  },
+  signup: {
+    kicker: "Comienza con Rédito",
+    illustration: "Plan financiero con ahorro, presupuesto y metas",
+  },
+  reset: {
+    kicker: "Recuperación segura",
+    illustration: "Acceso protegido mediante un enlace enviado por correo",
+  },
+  budget: {
+    kicker: "Paso 1 de 4 · Presupuesto",
+    illustration: "Presupuesto base con ingresos y fecha de pago",
+  },
+  banks: {
+    kicker: "Paso 2 de 4 · Tus bancos",
+    illustration: "Selección segura de bancos utilizados por el usuario",
+  },
+  gmail: {
+    kicker: "Paso 3 de 4 · Correo bancario",
+    illustration: "Gmail conectado con movimientos financieros estructurados",
+  },
+  telegram: {
+    kicker: "Paso 4 de 4 · Tu agente",
+    illustration: "Agente financiero notificando movimientos por Telegram",
+  },
+};
+
+const illustrationByVariant: Record<AuthVariant, string> = {
+  login: mascLogin,
+  signup: mascSignup,
+  reset: mascResetPassword,
+  budget: mascOnboardingBudget,
+  banks: mascOnboardingBanks,
+  gmail: mascOnboardingGmail,
+  telegram: mascOnboardingWhatsapp,
+};
+
+function FinanceIllustration({ variant, banks = [] }: { variant: AuthVariant; banks?: AuthShellProps["visualBanks"] }) {
   return (
-    <svg
-      className="auth-illustration"
-      viewBox="0 0 760 500"
-      role="img"
-      aria-labelledby="budget-illustration-title"
-    >
-      <title id="budget-illustration-title">
-        Ilustración de presupuesto personal
-      </title>
-      <path
-        d="M42 424 142 306l110 36 118-140 132 72 92-132 124 96"
-        fill="none"
-        stroke="#ff8a28"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth="9"
-      />
-      <path
-        d="M70 272h136v190H70z"
-        fill="#dcece7"
-        stroke="#285766"
-        strokeLinejoin="round"
-        strokeWidth="7"
-      />
-      <path
-        d="M110 310h64M110 346h64M110 382h64"
-        fill="none"
-        stroke="#285766"
-        strokeLinecap="round"
-        strokeWidth="7"
-      />
-      <path
-        d="M226 222h168v240H226z"
-        fill="#fffdf4"
-        stroke="#285766"
-        strokeLinejoin="round"
-        strokeWidth="7"
-      />
-      <path
-        d="M264 274h92M264 314h92M264 354h92M264 394h92"
-        fill="none"
-        stroke="#285766"
-        strokeLinecap="round"
-        strokeWidth="7"
-      />
-      <path
-        d="M426 148h142v314H426z"
-        fill="#fff5d9"
-        stroke="#285766"
-        strokeLinejoin="round"
-        strokeWidth="7"
-      />
-      <path
-        d="M466 206v36M498 194v48M530 218v24M466 286v36M498 274v48M530 298v24"
-        fill="none"
-        stroke="#285766"
-        strokeLinecap="round"
-        strokeWidth="7"
-      />
-      <path
-        d="M596 254h132v208H596z"
-        fill="#e5f3ee"
-        stroke="#285766"
-        strokeLinejoin="round"
-        strokeWidth="7"
-      />
-      <path
-        d="M634 308h56M634 348h56M634 388h56"
-        fill="none"
-        stroke="#285766"
-        strokeLinecap="round"
-        strokeWidth="7"
-      />
-      <path
-        d="M318 382c0-42 33-76 74-76h36c41 0 74 34 74 76v80H318z"
-        fill="#ffdcd2"
-        stroke="#285766"
-        strokeLinejoin="round"
-        strokeWidth="7"
-      />
-      <path
-        d="M368 360h84M368 400h84"
-        fill="none"
-        stroke="#285766"
-        strokeLinecap="round"
-        strokeWidth="7"
-      />
-      <circle
-        cx="618"
-        cy="410"
-        r="48"
-        fill="#fffdf4"
-        stroke="#285766"
-        strokeWidth="7"
-      />
-      <path
-        d="M618 378v64M592 404l26 24 28-28"
-        fill="none"
-        stroke="#285766"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth="7"
-      />
-    </svg>
+    <img
+      alt={variantCopy[variant].illustration}
+      className="auth-finance-illustration"
+      data-bank-count={banks?.length ?? 0}
+      src={illustrationByVariant[variant]}
+    />
   );
 }
 
@@ -131,53 +93,36 @@ function AuthShell({
   storyRole,
   title,
   titleId,
+  variant,
+  logoTo = "/login",
+  visualBanks,
 }: AuthShellProps) {
   return (
-    <section className="auth-shell" aria-labelledby={titleId}>
-      <div className="auth-main">
-        <div className="auth-topbar">
-          <Link
-            className="auth-logo"
-            to="/login"
-            aria-label="Ir al inicio de sesión"
-          >
-            <BrandLogo />
-          </Link>
-        </div>
+    <section className={`auth-experience auth-experience-${variant}`} aria-labelledby={titleId}>
+      <div className="auth-experience-main">
+        <Link className="auth-experience-logo" to={logoTo} aria-label="Ir al inicio">
+          <BrandLogo />
+        </Link>
 
-        <div className="auth-panel">
-          <div className="auth-heading">
+        <div className="auth-experience-panel">
+          <div className="auth-experience-heading">
+            <span>{variantCopy[variant].kicker}</span>
             <h1 id={titleId}>{title}</h1>
             <p>{description}</p>
           </div>
 
           {children}
-          <p className="switch-copy">{footer}</p>
+          <p className="auth-experience-footer">{footer}</p>
         </div>
       </div>
 
-      <aside className="auth-story" aria-label="Mensaje de la aplicación">
-        <div className="story-content">
-          <span className="quote-mark" aria-hidden="true">
-            &ldquo;
-          </span>
-          <p className="story-quote">{story}</p>
-          <span className="quote-mark quote-mark-end" aria-hidden="true">
-            &rdquo;
-          </span>
-
-          <div className="story-author">
-            <span className="author-avatar" aria-hidden="true">
-              RD
-            </span>
-            <span>
-              <strong>{storyAuthor}</strong>
-              <small>{storyRole}</small>
-            </span>
-          </div>
+      <aside className="auth-experience-visual" aria-label="Beneficios de Rédito">
+        <FinanceIllustration banks={visualBanks} variant={variant} />
+        <div className="auth-experience-story">
+          <span>{storyAuthor}</span>
+          <h2>{story}</h2>
+          <p>{storyRole}</p>
         </div>
-
-        <BudgetIllustration />
       </aside>
     </section>
   );

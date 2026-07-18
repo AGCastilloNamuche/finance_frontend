@@ -18,13 +18,17 @@ import {
   getDebtInstallments,
   getDebtTypes,
   getDebts,
+  importDebtContract,
   previewDebtSchedule,
   previewDebtExtraPayment,
+  simulateMicroLoanPayment,
   type Debt,
+  type DebtContractImportResponse,
   type DebtCreatePayload,
   type DebtInstallment,
   type DebtSchedulePreviewResponse,
   type DebtType,
+  type DebtMicroLoanSimulationResponse,
 } from "../utils/api";
 
 type DebtForm = {
@@ -32,6 +36,7 @@ type DebtForm = {
   name: string;
   principal_amount: string;
   annual_interest_rate: string;
+  tcea: string;
   installment_amount: string;
   insurance_annual_rate: string;
   fee_amount: string;
@@ -39,6 +44,26 @@ type DebtForm = {
   disbursement_date: string;
   first_payment_date: string;
   generate_schedule: boolean;
+
+  // Micro loan fields
+  provider_name?: string;
+  total_repayment_amount?: string;
+  contract_interest_amount?: string;
+  administrative_fee_amount?: string;
+  tax_amount?: string;
+  accrued_penalty_amount?: string;
+  due_date?: string;
+  payment_mode?: "SINGLE_PAYMENT" | "INSTALLMENTS";
+  payment_frequency?: "DAILY" | "WEEKLY" | "BIWEEKLY" | "MONTHLY" | "";
+  late_fee_amount?: string;
+  late_fee_daily_rate?: string;
+  late_fee_policy?: "NONE" | "FIXED_DAILY" | "PERCENT_DAILY" | "STEPPED_5_DAY" | "FIXED_EVERY_N_DAYS";
+  late_fee_cycle_days?: string;
+  moratory_interest_rate?: string;
+  contract_breach_fee_amount?: string;
+  partial_breach_fee_min_amount?: string;
+  partial_breach_fee_max_amount?: string;
+  tcem?: string;
 };
 
 type PaymentForm = {
@@ -124,6 +149,7 @@ const initialDebtForm = (): DebtForm => ({
   name: "",
   principal_amount: "",
   annual_interest_rate: "",
+  tcea: "",
   installment_amount: "",
   insurance_annual_rate: "",
   fee_amount: "",
@@ -131,6 +157,25 @@ const initialDebtForm = (): DebtForm => ({
   disbursement_date: todayInputValue(),
   first_payment_date: "",
   generate_schedule: true,
+
+  provider_name: "",
+  total_repayment_amount: "",
+  contract_interest_amount: "",
+  administrative_fee_amount: "",
+  tax_amount: "",
+  accrued_penalty_amount: "",
+  due_date: "",
+  payment_mode: "SINGLE_PAYMENT",
+  payment_frequency: "",
+  late_fee_amount: "",
+  late_fee_daily_rate: "",
+  late_fee_policy: "PERCENT_DAILY",
+  late_fee_cycle_days: "",
+  moratory_interest_rate: "",
+  contract_breach_fee_amount: "",
+  partial_breach_fee_min_amount: "",
+  partial_breach_fee_max_amount: "",
+  tcem: "",
 });
 
 const initialPaymentForm = (): PaymentForm => ({
@@ -155,6 +200,9 @@ const formatDate = (value: string | null | undefined) => {
   if (!value) return "Sin fecha";
   return dateFormatter.format(new Date(`${value}T00:00:00`));
 };
+
+const formValue = (value: unknown) =>
+  value === null || value === undefined ? "" : String(value);
 
 const getDaysBetween = (fromDate: string | null | undefined, toDate: string) => {
   if (!fromDate) return 0;
@@ -312,6 +360,7 @@ function Debts() {
   const [isInstallmentsLoading, setIsInstallmentsLoading] = useState(false);
   const [isPreviewing, setIsPreviewing] = useState(false);
   const [isCreatingDebt, setIsCreatingDebt] = useState(false);
+  const [isImportingContract, setIsImportingContract] = useState(false);
   const [isPaying, setIsPaying] = useState(false);
   const [isApplyingAdvance, setIsApplyingAdvance] = useState(false);
   const { show } = useToast();
@@ -322,7 +371,9 @@ function Debts() {
   const [calendarYear, setCalendarYear] = useState(() => new Date().getFullYear());
   const [calendarMonth, setCalendarMonth] = useState(() => new Date().getMonth() + 1);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [showImportModal, setShowImportModal] = useState(false);
   const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [isPayingOffDebt, setIsPayingOffDebt] = useState(false);
   const [showAgendaModal, setShowAgendaModal] = useState(false);
   const [showCancellationTooltip, setShowCancellationTooltip] = useState(false);
   const [calendarViewMode, setCalendarViewMode] = useState<"day" | "week" | "month" | "year">("month");
@@ -338,6 +389,12 @@ function Debts() {
   const [showScheduleComparison, setShowScheduleComparison] = useState(false);
   const appliedBudgetSimulationRef = useRef("");
 
+  // Micro loan simulation states
+  const [microLoanLateDays, setMicroLoanLateDays] = useState(5);
+  const [microLoanSimResult, setMicroLoanSimResult] = useState<DebtMicroLoanSimulationResponse | null>(null);
+  const [isSimulatingMicroLoan, setIsSimulatingMicroLoan] = useState(false);
+  const [contractImportReview, setContractImportReview] = useState<DebtContractImportResponse | null>(null);
+
   const budgetSimulationSource = searchParams.get("source") === "budget";
   const budgetSimulationDebtId = searchParams.get("debt") ?? "";
   const budgetSimulationExtra = searchParams.get("extra") ?? "";
@@ -350,14 +407,30 @@ function Debts() {
     [debts, selectedDebtId],
   );
 
+  const isSelectedMicroLoan = useMemo(
+    () => selectedDebt?.debt_type_code === "MICRO_LOAN",
+    [selectedDebt],
+  );
+
   const selectedDebtType = useMemo(
     () => debtTypes.find((type) => type.id === debtForm.debt_type) ?? null,
     [debtForm.debt_type, debtTypes],
   );
 
+  const isMicroLoan = selectedDebtType?.code === "MICRO_LOAN";
+
   const shouldGenerateSchedule = Boolean(
     selectedDebtType?.generates_schedule && debtForm.generate_schedule,
   );
+
+  useEffect(() => {
+    if (isSelectedMicroLoan && activeTab === "tips") {
+      const timer = setTimeout(() => {
+        setActiveTab("schedule");
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+  }, [isSelectedMicroLoan, activeTab]);
 
   useEffect(() => {
     const targetDebt = debts.find((debt) => debt.id === budgetSimulationDebtId);
@@ -439,6 +512,14 @@ function Debts() {
       totalInstallments: selectedDebt.total_installments,
     };
   }, [installments, selectedDebt]);
+
+  const payoffAmount = useMemo(
+    () =>
+      parseMoney(selectedDebt?.current_payoff_amount) ||
+      selectedDebtKpis?.cancellationAmount ||
+      parseMoney(selectedDebt?.current_balance),
+    [selectedDebt, selectedDebtKpis],
+  );
 
   const installmentTotals = useMemo(
     () =>
@@ -1294,7 +1375,75 @@ function Debts() {
       ...current,
       [name]: checked ?? value,
     }));
-    setSchedulePreview(null);
+    if (name !== "tcea") {
+      setSchedulePreview(null);
+    }
+  };
+
+
+  const handleImportContract = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+
+    setIsImportingContract(true);
+    try {
+      const result = await importDebtContract(file);
+      const payload = result.extracted_payload;
+      setContractImportReview(result);
+      setDebtForm(() => ({
+        ...initialDebtForm(),
+        debt_type: formValue(payload.debt_type),
+        name: formValue(payload.name),
+        principal_amount: formValue(payload.principal_amount),
+        annual_interest_rate: formValue(payload.annual_interest_rate),
+        tcea: formValue(payload.tcea),
+        installment_amount: formValue(payload.installment_amount),
+        insurance_annual_rate: formValue(payload.insurance_annual_rate),
+        fee_amount: formValue(payload.fee_amount),
+        total_installments: formValue(payload.total_installments),
+        disbursement_date: formValue(payload.disbursement_date) || todayInputValue(),
+        first_payment_date: formValue(payload.first_payment_date),
+        generate_schedule: payload.generate_schedule !== false,
+        provider_name: formValue(payload.provider_name),
+        total_repayment_amount: formValue(payload.total_repayment_amount),
+        contract_interest_amount: formValue(payload.contract_interest_amount),
+        administrative_fee_amount: formValue(payload.administrative_fee_amount),
+        tax_amount: formValue(payload.tax_amount),
+        accrued_penalty_amount: formValue(payload.accrued_penalty_amount),
+        due_date: formValue(payload.due_date),
+        payment_mode: (payload.payment_mode as DebtForm["payment_mode"]) || "SINGLE_PAYMENT",
+        payment_frequency: (payload.payment_frequency as DebtForm["payment_frequency"]) || "",
+        late_fee_amount: formValue(payload.late_fee_amount),
+        late_fee_daily_rate: formValue(payload.late_fee_daily_rate),
+        late_fee_policy: (payload.late_fee_policy as DebtForm["late_fee_policy"]) || "PERCENT_DAILY",
+        late_fee_cycle_days: formValue(payload.late_fee_cycle_days),
+        moratory_interest_rate: formValue(payload.moratory_interest_rate),
+        contract_breach_fee_amount: formValue(payload.contract_breach_fee_amount),
+        partial_breach_fee_min_amount: formValue(payload.partial_breach_fee_min_amount),
+        partial_breach_fee_max_amount: formValue(payload.partial_breach_fee_max_amount),
+        tcem: formValue(payload.tcem),
+      }));
+      setSchedulePreview(null);
+      setShowImportModal(false);
+      setShowCreateModal(true);
+      show({
+        title: "Contrato leído",
+        message: "Revisa los campos extraídos antes de registrar la deuda.",
+        type: result.missing_fields.length ? "warning" : "success",
+        icon: "upload",
+        duration: 5000,
+      });
+    } catch (error) {
+      show({
+        title: "Error al importar contrato",
+        message: getApiErrorMessage(error, "No se pudo leer el contrato."),
+        type: "error",
+        duration: 5000,
+      });
+    } finally {
+      setIsImportingContract(false);
+      event.target.value = "";
+    }
   };
 
   const handlePreviewSchedule = async () => {
@@ -1331,6 +1480,7 @@ function Debts() {
       setDebtForm((current) => ({
         ...current,
         installment_amount: current.installment_amount || preview.installment_amount,
+        tcea: current.tcea || preview.tcea,
       }));
     } catch (error) {
       setSchedulePreview(null);
@@ -1377,34 +1527,101 @@ function Debts() {
       return;
     }
 
-    if (
-      shouldGenerateSchedule &&
-      (!debtForm.first_payment_date || Number(debtForm.total_installments) <= 0)
-    ) {
-      show({
-        title: "Cronograma incompleto",
-        message: "Ingresa la fecha de primera cuota y el número de cuotas.",
-        type: "warning",
-        duration: 4000,
-      });
-      return;
+    if (isMicroLoan) {
+      if (!debtForm.due_date) {
+        show({
+          title: "Datos incompletos",
+          message: "La fecha de vencimiento es obligatoria para micropréstamos.",
+          type: "warning",
+          duration: 4000,
+        });
+        return;
+      }
+      if (debtForm.total_repayment_amount && parseMoney(debtForm.total_repayment_amount) < parseMoney(debtForm.principal_amount)) {
+        show({
+          title: "Monto inválido",
+          message: "El monto de devolución no puede ser menor al monto prestado.",
+          type: "warning",
+          duration: 4000,
+        });
+        return;
+      }
+      if (debtForm.payment_mode === "INSTALLMENTS" && parseMoney(debtForm.total_installments) <= 0) {
+        show({
+          title: "Cuotas inválidas",
+          message: "El número de cuotas debe ser mayor a cero.",
+          type: "warning",
+          duration: 4000,
+        });
+        return;
+      }
+    } else {
+      if (
+        shouldGenerateSchedule &&
+        (!debtForm.first_payment_date || Number(debtForm.total_installments) <= 0)
+      ) {
+        show({
+          title: "Cronograma incompleto",
+          message: "Ingresa la fecha de primera cuota y el número de cuotas.",
+          type: "warning",
+          duration: 4000,
+        });
+        return;
+      }
     }
 
-    const payload: DebtCreatePayload = {
-      debt_type: debtForm.debt_type,
-      name: debtForm.name.trim(),
-      principal_amount: debtForm.principal_amount,
-      annual_interest_rate: debtForm.annual_interest_rate || "0",
-      total_installments: shouldGenerateSchedule ? debtForm.total_installments : "0",
-      installment_amount: shouldGenerateSchedule ? debtForm.installment_amount || undefined : undefined,
-      insurance_annual_rate: shouldGenerateSchedule
-        ? debtForm.insurance_annual_rate || "0"
-        : undefined,
-      fee_amount: shouldGenerateSchedule ? debtForm.fee_amount || "0" : undefined,
-      disbursement_date: debtForm.disbursement_date,
-      first_payment_date: shouldGenerateSchedule ? debtForm.first_payment_date : null,
-      generate_schedule: shouldGenerateSchedule,
-    };
+    let payload: DebtCreatePayload;
+
+    if (isMicroLoan) {
+      payload = {
+        debt_type: debtForm.debt_type,
+        name: debtForm.name.trim(),
+        principal_amount: debtForm.principal_amount,
+        disbursement_date: debtForm.disbursement_date,
+        generate_schedule: true,
+        provider_name: debtForm.provider_name?.trim() || undefined,
+        total_repayment_amount: debtForm.total_repayment_amount ? parseMoney(debtForm.total_repayment_amount) : undefined,
+        tcea: debtForm.tcea ? parseMoney(debtForm.tcea) : undefined,
+        due_date: debtForm.due_date,
+        payment_mode: debtForm.payment_mode,
+        payment_frequency: debtForm.payment_mode === "INSTALLMENTS" ? (debtForm.payment_frequency || undefined) : undefined,
+        total_installments: debtForm.payment_mode === "INSTALLMENTS" ? parseMoney(debtForm.total_installments) : 1,
+        late_fee_amount: debtForm.late_fee_amount ? parseMoney(debtForm.late_fee_amount) : undefined,
+        late_fee_daily_rate: debtForm.late_fee_daily_rate ? parseMoney(debtForm.late_fee_daily_rate) : undefined,
+        contract_interest_amount: debtForm.contract_interest_amount ? parseMoney(debtForm.contract_interest_amount) : undefined,
+        administrative_fee_amount: debtForm.administrative_fee_amount ? parseMoney(debtForm.administrative_fee_amount) : undefined,
+        tax_amount: debtForm.tax_amount ? parseMoney(debtForm.tax_amount) : undefined,
+        accrued_penalty_amount: debtForm.accrued_penalty_amount ? parseMoney(debtForm.accrued_penalty_amount) : undefined,
+        late_fee_policy: debtForm.late_fee_policy,
+        late_fee_cycle_days: debtForm.late_fee_cycle_days ? Number(debtForm.late_fee_cycle_days) : undefined,
+        moratory_interest_rate: debtForm.moratory_interest_rate ? parseMoney(debtForm.moratory_interest_rate) : undefined,
+        contract_breach_fee_amount: debtForm.contract_breach_fee_amount ? parseMoney(debtForm.contract_breach_fee_amount) : undefined,
+        partial_breach_fee_min_amount: debtForm.partial_breach_fee_min_amount ? parseMoney(debtForm.partial_breach_fee_min_amount) : undefined,
+        partial_breach_fee_max_amount: debtForm.partial_breach_fee_max_amount ? parseMoney(debtForm.partial_breach_fee_max_amount) : undefined,
+        tcem: debtForm.tcem ? parseMoney(debtForm.tcem) : undefined,
+      };
+    } else {
+      payload = {
+        debt_type: debtForm.debt_type,
+        name: debtForm.name.trim(),
+        principal_amount: debtForm.principal_amount,
+        annual_interest_rate: debtForm.annual_interest_rate || "0",
+        tcea: debtForm.tcea || undefined,
+        total_installments: shouldGenerateSchedule ? debtForm.total_installments : "0",
+        installment_amount: shouldGenerateSchedule ? debtForm.installment_amount || undefined : undefined,
+        insurance_annual_rate: shouldGenerateSchedule
+          ? debtForm.insurance_annual_rate || "0"
+          : undefined,
+        fee_amount: shouldGenerateSchedule ? debtForm.fee_amount || "0" : undefined,
+        disbursement_date: debtForm.disbursement_date,
+        first_payment_date: shouldGenerateSchedule ? debtForm.first_payment_date : null,
+        generate_schedule: shouldGenerateSchedule,
+        contract_interest_amount: debtForm.contract_interest_amount ? parseMoney(debtForm.contract_interest_amount) : undefined,
+        administrative_fee_amount: debtForm.administrative_fee_amount ? parseMoney(debtForm.administrative_fee_amount) : undefined,
+        tax_amount: debtForm.tax_amount ? parseMoney(debtForm.tax_amount) : undefined,
+        accrued_penalty_amount: debtForm.accrued_penalty_amount ? parseMoney(debtForm.accrued_penalty_amount) : undefined,
+      };
+    }
 
     setIsCreatingDebt(true);
 
@@ -1419,6 +1636,7 @@ function Debts() {
       hydratePaymentForm(response.installments);
       await loadDebts(response.debt.id);
       setShowCreateModal(false);
+      setContractImportReview(null);
       show({
         title: "Deuda registrada",
         message: response.message ?? "La deuda fue registrada correctamente.",
@@ -1442,7 +1660,7 @@ function Debts() {
     event.preventDefault();
     if (!selectedDebt) return;
 
-    if (!installmentOptions.length || !paymentForm.installment) {
+    if (!isPayingOffDebt && (!installmentOptions.length || !paymentForm.installment)) {
       show({
         title: "Sin cuotas pendientes",
         message: "La deuda seleccionada no tiene cuotas pendientes para pagar.",
@@ -1452,7 +1670,10 @@ function Debts() {
       return;
     }
 
-    if (parseMoney(paymentForm.amount) <= 0 || !paymentForm.payment_date) {
+    if (
+      (isPayingOffDebt ? payoffAmount <= 0 : parseMoney(paymentForm.amount) <= 0) ||
+      (!isPayingOffDebt && !paymentForm.payment_date)
+    ) {
       show({
         title: "Pago incompleto",
         message: "Ingresa un monto y una fecha de pago.",
@@ -1466,10 +1687,14 @@ function Debts() {
 
     try {
       const response = await createDebtPayment(selectedDebt.id, {
-        installment: paymentForm.installment,
-        amount: paymentForm.amount,
-        payment_date: paymentForm.payment_date,
-        notes: paymentForm.notes.trim() || null,
+        installment: isPayingOffDebt ? null : paymentForm.installment,
+        amount: isPayingOffDebt ? payoffAmount.toFixed(2) : paymentForm.amount,
+        payment_date: isPayingOffDebt ? todayInputValue() : paymentForm.payment_date,
+        payoff: isPayingOffDebt,
+        strategy_applied: isPayingOffDebt ? "payoff_total" : null,
+        notes: isPayingOffDebt
+          ? "Cancelación total de la deuda"
+          : paymentForm.notes.trim() || null,
       });
       const nextInstallments = await getDebtInstallments(selectedDebt.id);
       setDebts((current) =>
@@ -1489,9 +1714,14 @@ function Debts() {
         payment_date: todayInputValue(),
       }));
       setShowPaymentModal(false);
+      setIsPayingOffDebt(false);
       show({
-        title: "Pago registrado",
-        message: response.message ?? "El pago fue registrado correctamente.",
+        title: isPayingOffDebt ? "Deuda cancelada" : "Pago registrado",
+        message:
+          response.message ??
+          (isPayingOffDebt
+            ? "La deuda quedó totalmente pagada."
+            : "El pago fue registrado correctamente."),
         type: "success",
         icon: "success",
         duration: 4000,
@@ -1568,6 +1798,33 @@ function Debts() {
 
     return rows.map((row) => row.join(";")).join("\n");
   };
+
+  const handleSimulateMicroLoan = useCallback(async (days?: number) => {
+    if (!selectedDebt) return;
+    setIsSimulatingMicroLoan(true);
+    try {
+      const targetDays = days !== undefined ? days : microLoanLateDays;
+      const res = await simulateMicroLoanPayment(selectedDebt.id, { late_days: targetDays });
+      setMicroLoanSimResult(res);
+    } catch (error) {
+      show({
+        title: "Error en simulación",
+        message: getApiErrorMessage(error, "No se pudo simular el pago."),
+        type: "error",
+      });
+    } finally {
+      setIsSimulatingMicroLoan(false);
+    }
+  }, [selectedDebt, microLoanLateDays, show]);
+
+  useEffect(() => {
+    if (activeTab === "simulator" && isSelectedMicroLoan && selectedDebt) {
+      const timer = setTimeout(() => {
+        handleSimulateMicroLoan();
+      }, 0);
+      return () => clearTimeout(timer);
+    }
+  }, [activeTab, isSelectedMicroLoan, selectedDebt, handleSimulateMicroLoan]);
 
   const handleQuickSimulation = (amount: number | "cancel-total") => {
     if (!selectedDebt) return;
@@ -1785,6 +2042,7 @@ function Debts() {
       payment_date: todayInputValue(),
     }));
     setShowAgendaModal(false);
+    setIsPayingOffDebt(false);
     setShowPaymentModal(true);
   };
 
@@ -2142,7 +2400,19 @@ function Debts() {
             <button
               className="add-debt-btn"
               type="button"
-              onClick={() => setShowCreateModal(true)}
+              onClick={() => setShowImportModal(true)}
+              title="Subir contrato"
+            >
+              <TablerIcon name="receipt" />
+              Contrato
+            </button>
+            <button
+              className="add-debt-btn"
+              type="button"
+              onClick={() => {
+                setContractImportReview(null);
+                setShowCreateModal(true);
+              }}
               title="Registrar nueva deuda"
             >
               <TablerIcon name="plus" />
@@ -2213,7 +2483,10 @@ function Debts() {
                   <button
                     className="record-payment-btn"
                     type="button"
-                    onClick={() => setShowPaymentModal(true)}
+                    onClick={() => {
+                      setIsPayingOffDebt(false);
+                      setShowPaymentModal(true);
+                    }}
                   >
                     <TablerIcon name="cash" />
                     Registrar pago
@@ -2228,7 +2501,77 @@ function Debts() {
                 </div>
               </header>
 
-              {selectedDebtKpis ? (
+              {isSelectedMicroLoan && selectedDebt.risk_level === "CRITICAL" && (
+                <div className="micro-loan-critical-warning" id="critical-risk-warning-banner">
+                  <TablerIcon name="alert-triangle" />
+                  <div>
+                    <strong>Advertencia: Riesgo Crítico</strong>
+                    <p>Este micropréstamo tiene una tasa extremadamente alta (TCEM mayor al 12%). Te recomendamos liquidarlo lo antes posible para evitar cargos por mora acumulativos.</p>
+                  </div>
+                </div>
+              )}
+
+              {isSelectedMicroLoan ? (
+                <div className="debt-loan-kpi-grid">
+                  <article className="debt-loan-kpi-card capital micro-loan-card">
+                    <div className="debt-capital-topline">
+                      <span>Liquidación total hoy</span>
+                      <span>Nivel de riesgo</span>
+                    </div>
+                    <div className="debt-capital-values">
+                      <strong>{formatMoney(selectedDebt.current_payoff_amount)}</strong>
+                      <span className={`risk-badge risk-${selectedDebt.risk_level?.toLowerCase()}`}>
+                        {selectedDebt.risk_level === "MEDIUM" && "Medio"}
+                        {selectedDebt.risk_level === "HIGH" && "Alto"}
+                        {selectedDebt.risk_level === "VERY_HIGH" && "Muy Alto"}
+                        {selectedDebt.risk_level === "CRITICAL" && "Crítico"}
+                      </span>
+                    </div>
+                    <div className="debt-capital-footnotes">
+                      <small>Monto prestado: {formatMoney(selectedDebt.principal_amount)}</small>
+                      <small>Monto de devolución: {formatMoney(selectedDebt.total_repayment_amount)}</small>
+                      <small>Interés: {formatMoney(selectedDebt.contract_interest_amount)} · Comisión: {formatMoney(selectedDebt.administrative_fee_amount)}</small>
+                      <small>IGV/penalidades: {formatMoney(parseMoney(selectedDebt.tax_amount) + parseMoney(selectedDebt.accrued_penalty_amount))}</small>
+                    </div>
+                  </article>
+
+                  <article className="debt-loan-kpi-card">
+                    <span>Estado y vencimiento</span>
+                    <strong>
+                      {selectedDebt.due_date ? formatDate(selectedDebt.due_date) : "Sin fecha"}
+                    </strong>
+                    <small>
+                      {selectedDebt.overdue_days && selectedDebt.overdue_days > 0 ? (
+                        <span className="text-danger font-semibold">
+                          ⚠️ {selectedDebt.overdue_days} días de atraso
+                        </span>
+                      ) : (
+                        "Al día / Pendiente"
+                      )}
+                    </small>
+                  </article>
+
+                  <article className="debt-loan-kpi-card next-payment">
+                    <span>Penalidad por mora</span>
+                    <strong>
+                      {formatMoney(selectedDebt.estimated_late_fee)}
+                    </strong>
+                    <small>
+                      Fijo: {formatMoney(selectedDebt.late_fee_amount)} + {percentFormatter.format(Number(selectedDebt.late_fee_daily_rate || 0))}% diario
+                    </small>
+                  </article>
+
+                  <article className="debt-loan-kpi-card rate">
+                    <span>Tasas efectivas</span>
+                    <strong>
+                      TCEM: {percentFormatter.format(Number(selectedDebt.tcem || 0))}%
+                    </strong>
+                    <small>
+                      TED: {percentFormatter.format(Number(selectedDebt.effective_daily_rate || 0) * 100)}% | TCEA: {formatPercent(selectedDebt.tcea)}
+                    </small>
+                  </article>
+                </div>
+              ) : selectedDebtKpis ? (
                 <div className="debt-loan-kpi-grid">
                   <article className="debt-loan-kpi-card capital">
                     <div className="debt-capital-topline">
@@ -2342,15 +2685,17 @@ function Debts() {
                   >
                     Simulador
                   </button>
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={activeTab === "tips"}
-                    className={activeTab === "tips" ? "active" : ""}
-                    onClick={() => setActiveTab("tips")}
-                  >
-                    Ganarle al Banco
-                  </button>
+                  {!isSelectedMicroLoan && (
+                    <button
+                      type="button"
+                      role="tab"
+                      aria-selected={activeTab === "tips"}
+                      className={activeTab === "tips" ? "active" : ""}
+                      onClick={() => setActiveTab("tips")}
+                    >
+                      Ganarle al Banco
+                    </button>
+                  )}
                 </nav>
 
                 <div className="debt-tabs-content">
@@ -2450,6 +2795,7 @@ function Debts() {
                                             installment: installment.id,
                                             amount: remaining.toFixed(2),
                                           }));
+                                          setIsPayingOffDebt(false);
                                           setShowPaymentModal(true);
                                         }
                                       }}
@@ -2537,8 +2883,85 @@ function Debts() {
                     </div>
                   )}
 
-                  {/* PESTAÑA 2: SIMULADOR DE AMORTIZACIÓN */}
-                  {activeTab === "simulator" && simulation && (
+                  {/* PESTAÑA 2: SIMULADOR DE MICROPRÉSTAMO */}
+                  {activeTab === "simulator" && isSelectedMicroLoan && selectedDebt && (
+                    <div className="amortization-calculator micro-loan-simulator">
+                      <header className="amortization-header">
+                        <div>
+                          <h3>Simulador de atraso y penalidad</h3>
+                          <p>
+                            Simula qué pasa si te atrasas en el pago de este micropréstamo.
+                          </p>
+                      </div>
+                    </header>
+
+                      <div className="amortization-body">
+                        <div className="amortization-inputs" style={{ display: 'block' }}>
+                          <label style={{ display: 'block', marginBottom: '1.5rem' }}>
+                            Días de atraso adicionales a simular:
+                            <div style={{ display: 'flex', gap: '1rem', marginTop: '0.5rem', alignItems: 'center' }}>
+                              <input
+                                type="number"
+                                min="1"
+                                max="90"
+                                value={microLoanLateDays}
+                                onChange={(e) => {
+                                  const val = Math.max(1, Number(e.target.value));
+                                  setMicroLoanLateDays(val);
+                                }}
+                                style={{ width: '100px' }}
+                              />
+                              <button
+                                type="button"
+                                className="record-payment-btn"
+                                onClick={() => handleSimulateMicroLoan()}
+                                disabled={isSimulatingMicroLoan}
+                              >
+                                {isSimulatingMicroLoan ? "Simulando..." : "Simular"}
+                              </button>
+                            </div>
+                          </label>
+
+                          {microLoanSimResult && (
+                            <div className="micro-loan-sim-results" style={{ display: 'flex', flexDirection: 'column', gap: '1.25rem' }}>
+                              <article className="debt-loan-kpi-card cancellation" style={{ background: 'rgba(239, 68, 68, 0.05)', border: '1px solid rgba(239, 68, 68, 0.2)' }}>
+                                <span>Costo adicional por atraso</span>
+                                <strong style={{ color: '#ef4444' }}>
+                                  {formatMoney(microLoanSimResult.cost_additional_for_delay)}
+                                </strong>
+                                <small>Penalidad total proyectada: {formatMoney(microLoanSimResult.estimated_late_fee)}</small>
+                              </article>
+
+                              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '1rem' }}>
+                                <div className="debt-loan-kpi-card">
+                                  <span>Pago en fecha</span>
+                                  <strong>{formatMoney(microLoanSimResult.amount_if_paid_on_due_date)}</strong>
+                                </div>
+                                <div className="debt-loan-kpi-card">
+                                  <span>Pago hoy (con atraso real)</span>
+                                  <strong>{formatMoney(microLoanSimResult.amount_if_paid_today)}</strong>
+                                </div>
+                                <div className="debt-loan-kpi-card">
+                                  <span>Pago proyectado ({microLoanLateDays} días tarde)</span>
+                                  <strong>{formatMoney(microLoanSimResult.amount_if_paid_late)}</strong>
+                                </div>
+                              </div>
+
+                              <div className="budget-simulation-origin" style={{ background: 'rgba(2, 165, 143, 0.05)', borderColor: 'rgba(2, 165, 143, 0.2)', color: 'var(--text)' }}>
+                                <strong>💡 Recomendación del Sistema</strong>
+                                <p style={{ marginTop: '0.25rem', fontSize: '0.9rem', lineHeight: '1.4' }}>
+                                  {microLoanSimResult.recommendation}
+                                </p>
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* PESTAÑA 2: SIMULADOR DE AMORTIZACIÓN (CREDITOS NORMALES) */}
+                  {activeTab === "simulator" && !isSelectedMicroLoan && simulation && (
                     <div className="amortization-calculator">
                       <header className="amortization-header">
                         <div>
@@ -3144,7 +3567,7 @@ function Debts() {
                   )}
 
                   {/* PESTAÑA 3: RECOMENDACIONES (GANARLE AL BANCO) */}
-                  {activeTab === "tips" && simulation && bankRecommendation && (
+                  {activeTab === "tips" && !isSelectedMicroLoan && simulation && bankRecommendation && (
                     <div className="tips-tab-pane">
                       <h3>Estrategias para ganarle al banco</h3>
                       <p className="tab-description">
@@ -3261,6 +3684,46 @@ function Debts() {
         </section>
       </div>
 
+
+      {/* MODAL: Importar contrato */}
+      {showImportModal ? (
+        <div className="budget-modal-backdrop" onClick={() => setShowImportModal(false)}>
+          <section
+            className="budget-modal"
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => e.stopPropagation()}
+            aria-labelledby="import-debt-modal-title"
+          >
+            <header className="budget-modal-header">
+              <h2 id="import-debt-modal-title">Subir contrato</h2>
+              <button
+                type="button"
+                onClick={() => setShowImportModal(false)}
+                aria-label="Cerrar modal"
+              >
+                <TablerIcon name="x" />
+              </button>
+            </header>
+            <div className="debt-create-form">
+              <label>
+                Contrato u hoja resumen PDF
+                <input
+                  type="file"
+                  accept="application/pdf"
+                  onChange={handleImportContract}
+                  disabled={isImportingContract}
+                />
+              </label>
+              <div className="debt-empty-state compact">
+                <TablerIcon name="receipt-2" />
+                <p>{isImportingContract ? "Leyendo contrato..." : "El sistema extraerá una propuesta para que la revises antes de registrar."}</p>
+              </div>
+            </div>
+          </section>
+        </div>
+      ) : null}
+
       {/* MODAL: Nueva Deuda */}
       {showCreateModal ? (
         <div className="budget-modal-backdrop" onClick={() => setShowCreateModal(false)}>
@@ -3283,6 +3746,21 @@ function Debts() {
             </header>
 
             <form className="debt-create-form" onSubmit={handleCreateDebt}>
+              {contractImportReview ? (
+                <div className="budget-simulation-origin">
+                  <strong>Propuesta extraída del contrato</strong>
+                  <p>
+                    Tipo detectado: {contractImportReview.detected_debt_type.name ?? contractImportReview.detected_debt_type.code} · Confianza {Math.round(contractImportReview.confidence * 100)}%
+                  </p>
+                  {contractImportReview.warnings.length ? (
+                    <p>Advertencias: {contractImportReview.warnings.join(" · ")}</p>
+                  ) : null}
+                  {contractImportReview.missing_fields.length ? (
+                    <p>Completa: {contractImportReview.missing_fields.join(", ")}</p>
+                  ) : null}
+                </div>
+              ) : null}
+
               <label>
                 Tipo de deuda
                 <select
@@ -3293,7 +3771,7 @@ function Debts() {
                 >
                   {debtTypes.map((type) => (
                     <option key={type.id} value={type.id}>
-                      {type.name}
+                      {type.code === "MICRO_LOAN" ? "Micropréstamo / préstamo app" : type.name}
                     </option>
                   ))}
                 </select>
@@ -3304,7 +3782,7 @@ function Debts() {
                   name="name"
                   value={debtForm.name}
                   onChange={handleDebtFormChange}
-                  placeholder="Ej. Crédito Hipotecario BCP"
+                  placeholder="Ej. Crédito hipotecario"
                   disabled={isCreatingDebt}
                 />
               </label>
@@ -3321,47 +3799,283 @@ function Debts() {
                   disabled={isCreatingDebt}
                 />
               </label>
-              <label>
-                TEA (%)
-                <input
-                  name="annual_interest_rate"
-                  type="number"
-                  min="0"
-                  step="0.0001"
-                  value={debtForm.annual_interest_rate}
-                  onChange={handleDebtFormChange}
-                  placeholder="Ej. 12.5"
-                  disabled={isCreatingDebt}
-                />
-              </label>
-              <div className="debt-form-grid">
-                <label>
-                  Seguro desgravamen (%)
-                  <input
-                    name="insurance_annual_rate"
-                    type="number"
-                    min="0"
-                    step="0.0001"
-                    value={debtForm.insurance_annual_rate}
-                    onChange={handleDebtFormChange}
-                    placeholder="0"
-                    disabled={isCreatingDebt}
-                  />
-                </label>
-                <label>
-                  Cargo administrativo fijo
-                  <input
-                    name="fee_amount"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    value={debtForm.fee_amount}
-                    onChange={handleDebtFormChange}
-                    placeholder="0.00"
-                    disabled={isCreatingDebt}
-                  />
-                </label>
-              </div>
+              {isMicroLoan ? (
+                <>
+                  <label>
+                    Nombre del Proveedor / App
+                    <input
+                      name="provider_name"
+                      value={debtForm.provider_name || ""}
+                      onChange={handleDebtFormChange}
+                      placeholder="Ej. Kashin, Apurata, Merite"
+                      disabled={isCreatingDebt}
+                    />
+                  </label>
+                  <label>
+                    Monto total de devolución (S/)
+                    <input
+                      name="total_repayment_amount"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={debtForm.total_repayment_amount || ""}
+                      onChange={handleDebtFormChange}
+                      placeholder="Ej. 370.00"
+                      disabled={isCreatingDebt}
+                    />
+                  </label>
+
+                  <div className="debt-form-grid">
+                    <label>
+                      Interés del contrato (S/)
+                      <input
+                        name="contract_interest_amount"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={debtForm.contract_interest_amount || ""}
+                        onChange={handleDebtFormChange}
+                        placeholder="0.00"
+                        disabled={isCreatingDebt}
+                      />
+                    </label>
+                    <label>
+                      Comisión administrativa (S/)
+                      <input
+                        name="administrative_fee_amount"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={debtForm.administrative_fee_amount || ""}
+                        onChange={handleDebtFormChange}
+                        placeholder="0.00"
+                        disabled={isCreatingDebt}
+                      />
+                    </label>
+                    <label>
+                      IGV / tributos (S/)
+                      <input
+                        name="tax_amount"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={debtForm.tax_amount || ""}
+                        onChange={handleDebtFormChange}
+                        placeholder="0.00"
+                        disabled={isCreatingDebt}
+                      />
+                    </label>
+                    <label>
+                      Penalidad devengada (S/)
+                      <input
+                        name="accrued_penalty_amount"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={debtForm.accrued_penalty_amount || ""}
+                        onChange={handleDebtFormChange}
+                        placeholder="0.00"
+                        disabled={isCreatingDebt}
+                      />
+                    </label>
+                  </div>
+                  <label>
+                    TCEA (%)
+                    <input
+                      name="tcea"
+                      type="number"
+                      min="0"
+                      step="0.0001"
+                      value={debtForm.tcea}
+                      onChange={handleDebtFormChange}
+                      placeholder="Ej. 408.82"
+                      disabled={isCreatingDebt}
+                    />
+                  </label>
+                  <label>
+                    TCEM (%)
+                    <input
+                      name="tcem"
+                      type="number"
+                      min="0"
+                      step="0.0001"
+                      value={debtForm.tcem || ""}
+                      onChange={handleDebtFormChange}
+                      placeholder="Ej. 14.52"
+                      disabled={isCreatingDebt}
+                    />
+                  </label>
+                  <div className="debt-form-grid">
+                    <label>
+                      Penalidad fija por atraso (S/)
+                      <input
+                        name="late_fee_amount"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={debtForm.late_fee_amount || ""}
+                        onChange={handleDebtFormChange}
+                        placeholder="Ej. 15.00"
+                        disabled={isCreatingDebt}
+                      />
+                    </label>
+                    <label>
+                      Tasa penalidad diaria (%)
+                      <input
+                        name="late_fee_daily_rate"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={debtForm.late_fee_daily_rate || ""}
+                        onChange={handleDebtFormChange}
+                        placeholder="Ej. 1.5"
+                        disabled={isCreatingDebt}
+                      />
+                    </label>
+                  </div>
+
+                  <div className="debt-form-grid">
+                    <label>
+                      Política de mora
+                      <select
+                        name="late_fee_policy"
+                        value={debtForm.late_fee_policy || "PERCENT_DAILY"}
+                        onChange={handleDebtFormChange}
+                        disabled={isCreatingDebt}
+                      >
+                        <option value="NONE">Sin mora</option>
+                        <option value="FIXED_DAILY">Fijo diario</option>
+                        <option value="PERCENT_DAILY">Porcentaje diario</option>
+                        <option value="STEPPED_5_DAY">Escalonada cada 5 días</option>
+                        <option value="FIXED_EVERY_N_DAYS">Fijo cada N días</option>
+                      </select>
+                    </label>
+                    <label>
+                      Ciclo de mora (días)
+                      <input
+                        name="late_fee_cycle_days"
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={debtForm.late_fee_cycle_days || ""}
+                        onChange={handleDebtFormChange}
+                        placeholder="Ej. 5"
+                        disabled={isCreatingDebt}
+                      />
+                    </label>
+                  </div>
+                  <label>
+                    Fecha de vencimiento
+                    <input
+                      name="due_date"
+                      type="date"
+                      value={debtForm.due_date || ""}
+                      onChange={handleDebtFormChange}
+                      disabled={isCreatingDebt}
+                    />
+                  </label>
+                  <label>
+                    Modalidad de pago
+                    <select
+                      name="payment_mode"
+                      value={debtForm.payment_mode || "SINGLE_PAYMENT"}
+                      onChange={handleDebtFormChange}
+                      disabled={isCreatingDebt}
+                    >
+                      <option value="SINGLE_PAYMENT">Pago único al vencimiento</option>
+                      <option value="INSTALLMENTS">En cuotas</option>
+                    </select>
+                  </label>
+                  {debtForm.payment_mode === "INSTALLMENTS" && (
+                    <div className="debt-form-grid">
+                      <label>
+                        Frecuencia de pago
+                        <select
+                          name="payment_frequency"
+                          value={debtForm.payment_frequency || ""}
+                          onChange={handleDebtFormChange}
+                          disabled={isCreatingDebt}
+                        >
+                          <option value="">Selecciona...</option>
+                          <option value="DAILY">Diario</option>
+                          <option value="WEEKLY">Semanal</option>
+                          <option value="BIWEEKLY">Quincenal</option>
+                          <option value="MONTHLY">Mensual</option>
+                        </select>
+                      </label>
+                      <label>
+                        Número de cuotas
+                        <input
+                          name="total_installments"
+                          type="number"
+                          min="1"
+                          step="1"
+                          value={debtForm.total_installments}
+                          onChange={handleDebtFormChange}
+                          disabled={isCreatingDebt}
+                        />
+                      </label>
+                    </div>
+                  )}
+                </>
+              ) : (
+                <>
+                  <label>
+                    TEA (%)
+                    <input
+                      name="annual_interest_rate"
+                      type="number"
+                      min="0"
+                      step="0.0001"
+                      value={debtForm.annual_interest_rate}
+                      onChange={handleDebtFormChange}
+                      placeholder="Ej. 12.5"
+                      disabled={isCreatingDebt}
+                    />
+                  </label>
+                  <label>
+                    TCEA (%)
+                    <input
+                      name="tcea"
+                      type="number"
+                      min="0"
+                      step="0.0001"
+                      value={debtForm.tcea}
+                      onChange={handleDebtFormChange}
+                      placeholder="Se calcula al simular o puedes editarla"
+                      disabled={isCreatingDebt}
+                    />
+                  </label>
+                  <div className="debt-form-grid">
+                    <label>
+                      Seguro desgravamen (%)
+                      <input
+                        name="insurance_annual_rate"
+                        type="number"
+                        min="0"
+                        step="0.0001"
+                        value={debtForm.insurance_annual_rate}
+                        onChange={handleDebtFormChange}
+                        placeholder="0"
+                        disabled={isCreatingDebt}
+                      />
+                    </label>
+                    <label>
+                      Cargo administrativo fijo
+                      <input
+                        name="fee_amount"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        value={debtForm.fee_amount}
+                        onChange={handleDebtFormChange}
+                        placeholder="0.00"
+                        disabled={isCreatingDebt}
+                      />
+                    </label>
+                  </div>
+                </>
+              )}
               <label>
                 Fecha de desembolso
                 <input
@@ -3373,7 +4087,7 @@ function Debts() {
                 />
               </label>
 
-              {selectedDebtType?.generates_schedule ? (
+              {!isMicroLoan && selectedDebtType?.generates_schedule ? (
                 <label className="debt-check-row">
                   <input
                     name="generate_schedule"
@@ -3386,7 +4100,7 @@ function Debts() {
                 </label>
               ) : null}
 
-              {shouldGenerateSchedule ? (
+              {!isMicroLoan && shouldGenerateSchedule ? (
                 <>
                   <div className="debt-form-grid">
                     <label>
@@ -3442,7 +4156,7 @@ function Debts() {
                       </div>
                       <div>
                         <span>TCEA</span>
-                        <strong>{formatPercent(schedulePreview.tcea)}</strong>
+                        <strong>{formatPercent(debtForm.tcea || schedulePreview.tcea)}</strong>
                       </div>
                       <div>
                         <span>Seguros/Cargos</span>
@@ -3474,7 +4188,14 @@ function Debts() {
 
       {/* MODAL: Registrar Pago */}
       {showPaymentModal && selectedDebt ? (
-        <div className="budget-modal-backdrop" onClick={() => setShowPaymentModal(false)}>
+        <div
+          className="budget-modal-backdrop"
+          onClick={() => {
+            if (isPaying) return;
+            setShowPaymentModal(false);
+            setIsPayingOffDebt(false);
+          }}
+        >
           <section
             className="budget-modal debt-payment-modal"
             role="dialog"
@@ -3486,7 +4207,11 @@ function Debts() {
               <h2 id="payment-modal-title">Registrar pago</h2>
               <button
                 type="button"
-                onClick={() => setShowPaymentModal(false)}
+                onClick={() => {
+                  setShowPaymentModal(false);
+                  setIsPayingOffDebt(false);
+                }}
+                disabled={isPaying}
                 aria-label="Cerrar modal"
               >
                 <TablerIcon name="x" />
@@ -3505,6 +4230,27 @@ function Debts() {
             </div>
 
             <form className="budget-modal-form debt-payment-modal-form" onSubmit={handleRecordPayment}>
+              <label className="debt-payoff-toggle form-span-2">
+                <input
+                  type="checkbox"
+                  checked={isPayingOffDebt}
+                  onChange={(event) => setIsPayingOffDebt(event.target.checked)}
+                  disabled={isPaying || payoffAmount <= 0}
+                />
+                <span>
+                  <strong>Cancelar toda la deuda</strong>
+                  <small>Liquida el saldo completo y cierra el cronograma pendiente.</small>
+                </span>
+              </label>
+
+              {isPayingOffDebt ? (
+                <div className="debt-payoff-confirmation form-span-2">
+                  <span>Monto total a cancelar hoy</span>
+                  <strong>{formatMoney(payoffAmount)}</strong>
+                  <small>La fecha del pago será hoy y no necesitas completar otros campos.</small>
+                </div>
+              ) : (
+                <>
               <label className="form-span-2">
                 Cuota
                 <select
@@ -3594,17 +4340,26 @@ function Debts() {
                   value={paymentForm.notes}
                   onChange={handlePaymentChange}
                   disabled={!installmentOptions.length || isPaying}
-                  placeholder="Ej. Transferencia BCP"
+                  placeholder="Ej. Transferencia bancaria"
                 />
               </label>
+                </>
+              )}
 
               <button
                 className="debt-action-button form-span-2"
                 type="submit"
-                disabled={!installmentOptions.length || isPaying}
+                disabled={
+                  isPaying ||
+                  (isPayingOffDebt ? payoffAmount <= 0 : !installmentOptions.length)
+                }
               >
                 <TablerIcon name="cash" />
-                {isPaying ? "Registrando..." : "Guardar Pago"}
+                {isPaying
+                  ? "Registrando..."
+                  : isPayingOffDebt
+                    ? "Cancelar deuda completa"
+                    : "Guardar Pago"}
               </button>
             </form>
           </section>

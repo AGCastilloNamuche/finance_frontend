@@ -20,10 +20,14 @@ const USER_DATA_KEY = "user_data";
 let accessTokenMemory: string | null = null;
 
 export const AUTH_ENDPOINTS = {
+    csrf: "/api/auth/csrf/",
     login: "/api/auth/login/",
     register: "/api/auth/register/",
     refresh: "/api/auth/refresh/",
+    passwordReset: "/api/auth/password-reset/",
 } as const;
+
+export const USER_PROFILE_ENDPOINT = "/api/profile/";
 
 export type LoginPayload = {
     email: string;
@@ -69,6 +73,7 @@ type ApiErrorResponse = {
     error?: string;
     non_field_errors?: string[];
     errors?: Record<string, string | string[]> | string[];
+    [field: string]: unknown;
 };
 
 type RetryableRequestConfig = AxiosRequestConfig & {
@@ -89,6 +94,11 @@ export type UserData = {
     address: string;
     is_wallets?: boolean;
 }
+
+export type UpdateUserProfilePayload = Pick<
+    UserData,
+    "first_name" | "last_name" | "email" | "phone" | "address"
+>;
 
 let isRefreshing = false;
 let failedQueue: FailedRequest[] = [];
@@ -112,7 +122,16 @@ const setCsrfToken = (token: string): void => setCookie<string>(CSRF_TOKEN_KEY, 
 
 export const getUserData = (): UserData | null => getCookie<UserData>(USER_DATA_KEY);
 
-const setUserData = (userData: UserData): void => setCookie<UserData>(USER_DATA_KEY, userData);
+const setUserData = (userData: UserData): void => {
+    setCookie<UserData>(USER_DATA_KEY, userData);
+    if (typeof window !== "undefined") {
+        window.dispatchEvent(
+            new CustomEvent<UserData>("redito:user-data-updated", {
+                detail: userData,
+            }),
+        );
+    }
+};
 
 export const setAuthTokens = ({ access, refresh, csrfToken, user }: AuthTokens): void => {
     setAccessToken(access);
@@ -191,7 +210,7 @@ const normalizeAuthTokens = (
     return { access, refresh, csrfToken };
 };
 
-const api: AxiosInstance = axios.create({
+export const api: AxiosInstance = axios.create({
     baseURL: API_BASE_URL,
     withCredentials: true,
     timeout: 30000,
@@ -303,6 +322,28 @@ export const signup = async (payload: SignupPayload): Promise<AuthTokens> => {
     return tokens;
 };
 
+export const getUserProfile = async (): Promise<UserData> => {
+    const { data } = await api.get<UserData>(USER_PROFILE_ENDPOINT);
+    setUserData(data);
+    return data;
+};
+
+export const updateUserProfile = async (
+    payload: UpdateUserProfilePayload,
+): Promise<UserData> => {
+    const { data } = await api.patch<UserData>(USER_PROFILE_ENDPOINT, payload);
+    setUserData(data);
+    return data;
+};
+
+export const requestPasswordReset = async (email: string): Promise<void> => {
+    const csrfResponse = await api.get<{ csrfToken?: string }>(AUTH_ENDPOINTS.csrf);
+    if (csrfResponse.data.csrfToken) {
+        setCsrfToken(csrfResponse.data.csrfToken);
+    }
+    await api.post(AUTH_ENDPOINTS.passwordReset, { email });
+};
+
 export const refreshAccessToken = async (): Promise<string> => {
     const refresh = getRefreshToken();
 
@@ -375,6 +416,26 @@ export const getApiErrorMessage = (
 
         const fieldError = cleanMessage(firstFieldError);
         if (fieldError) return fieldError;
+
+        if (data && typeof data === "object") {
+            const reservedFields = new Set([
+                "detail",
+                "message",
+                "error",
+                "non_field_errors",
+                "errors",
+            ]);
+            const directFieldError = Object.entries(data).find(
+                ([field, value]) => !reservedFields.has(field) && Boolean(value),
+            )?.[1];
+
+            if (Array.isArray(directFieldError)) {
+                return cleanMessage(directFieldError[0]) ?? fallback;
+            }
+
+            const directMessage = cleanMessage(directFieldError);
+            if (directMessage) return directMessage;
+        }
     }
 
     if (error instanceof Error) {
@@ -431,36 +492,24 @@ export const submitOnboarding = async (payload: OnboardingPayload): Promise<Onbo
     return data;
 };
 
-export const BUDGET_ENDPOINTS = {
-    monthly: "/api/wallets/budgets/monthly/",
-    replicate: "/api/wallets/budgets/monthly/replicate/",
-    annual: "/api/wallets/budgets/annual/",
-    expenses: (budgetId: string) => `/api/wallets/budgets/${budgetId}/expenses/`,
-    item: (budgetId: string, itemId: string) =>
-        `/api/wallets/budgets/${budgetId}/items/${itemId}/`,
-    movements: (budgetId: string, itemId: string) =>
-        `/api/wallets/budgets/${budgetId}/items/${itemId}/movements/`,
-    movement: (budgetId: string, movementId: string) =>
-        `/api/wallets/budgets/${budgetId}/movements/${movementId}/`,
-    close: (budgetId: string) => `/api/wallets/budgets/${budgetId}/close/`,
-    reopen: (budgetId: string) => `/api/wallets/budgets/${budgetId}/reopen/`,
-} as const;
-
 export const DEBT_ENDPOINTS = {
     types: "/api/debts/types/",
     preview: "/api/debts/preview/",
     list: "/api/debts/",
+    importContract: "/api/debts/import-contract/",
     detail: (debtId: string) => `/api/debts/${debtId}/`,
     installments: (debtId: string) => `/api/debts/${debtId}/installments/`,
     payments: (debtId: string) => `/api/debts/${debtId}/payments/`,
     extraPaymentPreview: (debtId: string) => `/api/debts/${debtId}/extra-payment/preview/`,
     extraPayment: (debtId: string) => `/api/debts/${debtId}/extra-payment/`,
+    simulateMicroLoan: (debtId: string) => `/api/debts/${debtId}/simulate-micro-loan-payment/`,
 } as const;
 
 export type MoneyString = string;
 
 export type DebtType = {
     id: string;
+    code?: string | null;
     name: string;
     description: string | null;
     generates_schedule: boolean;
@@ -486,6 +535,7 @@ export type Debt = {
     id: string;
     debt_type: string;
     debt_type_name: string;
+    debt_type_code?: string;
     status: string;
     status_name: string;
     name: string;
@@ -508,6 +558,33 @@ export type Debt = {
     next_installment: DebtInstallment | null;
     created_at: string;
     updated_at: string;
+
+    // Micro loan fields
+    provider_name?: string | null;
+    total_repayment_amount?: MoneyString | null;
+    contract_interest_amount?: MoneyString | null;
+    administrative_fee_amount?: MoneyString | null;
+    tax_amount?: MoneyString | null;
+    accrued_penalty_amount?: MoneyString | null;
+    effective_daily_rate?: MoneyString | null;
+    day_count_basis?: number;
+    late_fee_amount?: MoneyString;
+    late_fee_daily_rate?: MoneyString;
+    late_fee_policy?: "NONE" | "FIXED_DAILY" | "PERCENT_DAILY" | "STEPPED_5_DAY" | "FIXED_EVERY_N_DAYS";
+    late_fee_cycle_days?: number;
+    moratory_interest_rate?: MoneyString;
+    contract_breach_fee_amount?: MoneyString | null;
+    partial_breach_fee_min_amount?: MoneyString | null;
+    partial_breach_fee_max_amount?: MoneyString | null;
+    due_date?: string | null;
+    payment_mode?: "SINGLE_PAYMENT" | "INSTALLMENTS";
+    payment_frequency?: "DAILY" | "WEEKLY" | "BIWEEKLY" | "MONTHLY" | null;
+    risk_level?: "MEDIUM" | "HIGH" | "VERY_HIGH" | "CRITICAL";
+    finance_cost?: MoneyString;
+    overdue_days?: number;
+    estimated_late_fee?: MoneyString;
+    current_payoff_amount?: MoneyString;
+    tcem?: MoneyString | null;
 };
 
 export type DebtCreatePayload = {
@@ -522,6 +599,30 @@ export type DebtCreatePayload = {
     disbursement_date: string;
     first_payment_date?: string | null;
     generate_schedule?: boolean;
+
+    // Micro loan fields
+    provider_name?: string;
+    total_repayment_amount?: number | string;
+    contract_interest_amount?: number | string;
+    administrative_fee_amount?: number | string;
+    tax_amount?: number | string;
+    accrued_penalty_amount?: number | string;
+    effective_daily_rate?: number | string;
+    day_count_basis?: number;
+    late_fee_amount?: number | string;
+    late_fee_daily_rate?: number | string;
+    late_fee_policy?: "NONE" | "FIXED_DAILY" | "PERCENT_DAILY" | "STEPPED_5_DAY" | "FIXED_EVERY_N_DAYS";
+    late_fee_cycle_days?: number | string;
+    moratory_interest_rate?: number | string;
+    contract_breach_fee_amount?: number | string;
+    partial_breach_fee_min_amount?: number | string;
+    partial_breach_fee_max_amount?: number | string;
+    due_date?: string | null;
+    payment_mode?: "SINGLE_PAYMENT" | "INSTALLMENTS";
+    payment_frequency?: "DAILY" | "WEEKLY" | "BIWEEKLY" | "MONTHLY" | null;
+    risk_level?: "MEDIUM" | "HIGH" | "VERY_HIGH" | "CRITICAL";
+    tcem?: number | string;
+    tcea?: number | string;
 };
 
 export type DebtPayment = {
@@ -546,6 +647,7 @@ export type DebtPaymentPayload = {
     installment?: string | null;
     amount: number | string;
     payment_date: string;
+    payoff?: boolean;
     strategy_applied?: string | null;
     notes?: string | null;
     budget_allocation?: string | null;
@@ -600,6 +702,21 @@ export type DebtSchedulePreviewResponse = {
     installment_amount: MoneyString;
     tcea: MoneyString;
     installments: DebtSchedulePreviewItem[];
+};
+
+export type DebtContractImportResponse = {
+    success: boolean;
+    detected_debt_type: {
+        code: string;
+        id?: string;
+        name?: string;
+        generates_schedule?: boolean;
+    };
+    extracted_payload: Partial<DebtCreatePayload> & Record<string, unknown>;
+    confidence: number;
+    warnings: string[];
+    raw_summary: string;
+    missing_fields: string[];
 };
 
 export type BudgetAmountSummary = {
@@ -766,7 +883,7 @@ export type MonthlyBudgetReplicatePayload = {
     copy_planned_amounts?: boolean;
     copy_categories?: boolean;
     copy_due_dates?: boolean;
-    copy_advisor_settings?: boolean;
+    copy_movements?: boolean;
 };
 
 export type MonthlyBudgetReplicateResponse = {
@@ -867,101 +984,6 @@ export type BudgetCloseAllocation = {
     debt?: string | null;
 };
 
-export const getMonthlyBudget = async (year: number, month: number): Promise<MonthlyBudget> => {
-    const response = await api.get<MonthlyBudgetResponse>(BUDGET_ENDPOINTS.monthly, {
-        params: { year, month },
-    });
-    return response.data.budget;
-};
-
-export const saveMonthlyBudget = async (
-    payload: MonthlyBudgetSavePayload,
-): Promise<MonthlyBudgetResponse> => {
-    const response = await api.post<MonthlyBudgetResponse>(BUDGET_ENDPOINTS.monthly, payload);
-    return response.data;
-};
-
-export const replicateMonthlyBudget = async (
-    payload: MonthlyBudgetReplicatePayload,
-): Promise<MonthlyBudgetReplicateResponse> => {
-    const response = await api.post<MonthlyBudgetReplicateResponse>(
-        BUDGET_ENDPOINTS.replicate,
-        payload,
-    );
-    return response.data;
-};
-
-export const getAnnualBudget = async (year: number): Promise<AnnualBudget> => {
-    const response = await api.get<AnnualBudgetResponse>(BUDGET_ENDPOINTS.annual, {
-        params: { year },
-    });
-    return response.data.annual_budget;
-};
-
-export const getBudgetExpenses = async (budgetId: string): Promise<BudgetExpenseRecord[]> => {
-    const response = await api.get<BudgetExpenseRecord[]>(BUDGET_ENDPOINTS.expenses(budgetId));
-    return response.data;
-};
-
-export const createBudgetExpense = async (
-    budgetId: string,
-    payload: BudgetExpensePayload,
-): Promise<BudgetExpenseResponse> => {
-    const response = await api.post<BudgetExpenseResponse>(BUDGET_ENDPOINTS.expenses(budgetId), payload);
-    return response.data;
-};
-
-export const createBudgetMovement = async (
-    budgetId: string,
-    itemId: string,
-    payload: BudgetMovementPayload,
-): Promise<BudgetMovementResponse> => {
-    const response = await api.post<BudgetMovementResponse>(
-        BUDGET_ENDPOINTS.movements(budgetId, itemId),
-        payload,
-    );
-    return response.data;
-};
-
-export const deleteBudgetMovement = async (
-    budgetId: string,
-    movementId: string,
-): Promise<BudgetMovementResponse> => {
-    const response = await api.delete<BudgetMovementResponse>(
-        BUDGET_ENDPOINTS.movement(budgetId, movementId),
-    );
-    return response.data;
-};
-
-export const closeMonthlyBudget = async (
-    budgetId: string,
-    allocations: BudgetCloseAllocation[],
-): Promise<MonthlyBudgetResponse> => {
-    const response = await api.post<MonthlyBudgetResponse>(
-        BUDGET_ENDPOINTS.close(budgetId),
-        { allocations },
-    );
-    return response.data;
-};
-
-export const reopenMonthlyBudget = async (budgetId: string): Promise<MonthlyBudgetResponse> => {
-    const response = await api.post<MonthlyBudgetResponse>(
-        BUDGET_ENDPOINTS.reopen(budgetId),
-        { confirmation: true },
-    );
-    return response.data;
-};
-
-export const deleteBudgetLineItem = async (
-    budgetId: string,
-    itemId: string,
-): Promise<MonthlyBudgetResponse> => {
-    const response = await api.delete<MonthlyBudgetResponse>(
-        BUDGET_ENDPOINTS.item(budgetId, itemId),
-    );
-    return response.data;
-};
-
 export const getDebtTypes = async (): Promise<DebtType[]> => {
     const response = await api.get<DebtType[]>(DEBT_ENDPOINTS.types);
     return response.data;
@@ -979,6 +1001,17 @@ export const getDebt = async (debtId: string): Promise<Debt> => {
 
 export const createDebt = async (payload: DebtCreatePayload): Promise<DebtCreateResponse> => {
     const response = await api.post<DebtCreateResponse>(DEBT_ENDPOINTS.list, payload);
+    return response.data;
+};
+
+export const importDebtContract = async (file: File): Promise<DebtContractImportResponse> => {
+    const formData = new FormData();
+    formData.append("file", file);
+    const response = await api.post<DebtContractImportResponse>(DEBT_ENDPOINTS.importContract, formData, {
+        headers: {
+            "Content-Type": "multipart/form-data",
+        },
+    });
     return response.data;
 };
 
@@ -1031,6 +1064,34 @@ export const createDebtExtraPayment = async (
 ): Promise<DebtCreateResponse & { payment: DebtPayment }> => {
     const response = await api.post<DebtCreateResponse & { payment: DebtPayment }>(
         DEBT_ENDPOINTS.extraPayment(debtId),
+        payload,
+    );
+    return response.data;
+};
+
+export type DebtMicroLoanSimulationPayload = {
+    late_days?: number;
+};
+
+export type DebtMicroLoanSimulationResponse = {
+    success: boolean;
+    current_payoff_amount: number;
+    estimated_late_fee: number;
+    overdue_days: number;
+    amount_if_paid_today: number;
+    amount_if_paid_on_due_date: number;
+    amount_if_paid_late: number;
+    cost_additional_for_delay: number;
+    recommendation: string;
+    risk_level: "MEDIUM" | "HIGH" | "VERY_HIGH" | "CRITICAL";
+};
+
+export const simulateMicroLoanPayment = async (
+    debtId: string,
+    payload: DebtMicroLoanSimulationPayload,
+): Promise<DebtMicroLoanSimulationResponse> => {
+    const response = await api.post<DebtMicroLoanSimulationResponse>(
+        DEBT_ENDPOINTS.simulateMicroLoan(debtId),
         payload,
     );
     return response.data;
