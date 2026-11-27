@@ -135,7 +135,7 @@ export default function IntegrationBanksCard({
 
   return (
     <article
-      className="rounded-4xl bg-white p-5 shadow-card dark:bg-[#1e1e22] sm:p-6"
+      className="rounded-4xl bg-white  border border-gray-100  dark:border-[#3b3b42] dark:bg-[#29292e] p-5 shadow-card  sm:p-6"
       id="bancos"
     >
       <div className="mb-5 flex items-start justify-between gap-4">
@@ -183,7 +183,7 @@ export default function IntegrationBanksCard({
         </section>
 
         {availableBanks.length ? (
-          <details className="group rounded-2xl border border-slate-200 bg-slate-50 dark:border-white/10 dark:bg-[#242429]">
+          <details className="group rounded-2xl border border-slate-200 bg-slate-50 dark:border-white/10 dark:bg-[#2f2f33]">
             <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 text-sm font-bold! text-slate-600 dark:text-slate-300">
               <span>
                 Bancos disponibles en Rédito
@@ -257,7 +257,7 @@ export default function IntegrationBanksCard({
         ) : null}
 
         <form
-          className="rounded-2xl bg-slate-50 p-4 dark:bg-[#242429]"
+          className="rounded-2xl bg-slate-50 p-4 dark:bg-[#2f2f33]"
           noValidate
           onSubmit={addManualBank}
         >

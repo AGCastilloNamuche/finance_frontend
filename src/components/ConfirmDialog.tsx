@@ -5,6 +5,7 @@ type ConfirmDialogTone = "danger" | "warning" | "default";
 
 type ConfirmDialogProps = {
   cancelLabel?: string;
+  busyLabel?: string;
   confirmLabel?: string;
   description: ReactNode;
   icon?: TablerIconName;
@@ -19,6 +20,7 @@ type ConfirmDialogProps = {
 
 export default function ConfirmDialog({
   cancelLabel = "Cancelar",
+  busyLabel = "Procesando…",
   confirmLabel = "Eliminar",
   description,
   icon = "alert-triangle",
@@ -91,7 +93,7 @@ export default function ConfirmDialog({
               onClick={onConfirm}
               type="button"
             >
-              {isBusy ? "Eliminando..." : confirmLabel}
+              {isBusy ? busyLabel : confirmLabel}
             </button>
           ) : null}
         </footer>

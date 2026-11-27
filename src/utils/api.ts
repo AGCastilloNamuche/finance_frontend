@@ -5,6 +5,7 @@ import axios, {
     type InternalAxiosRequestConfig,
 } from "axios";
 import { getCookie, removeCookie, setCookie } from "./useCookie";
+import type { Account } from "./financeApi";
 
 const environment = (import.meta.env.VITE_ENVIRONMENT || "LOCAL").trim();
 const API_BASE_URL =
@@ -351,6 +352,13 @@ export const refreshAccessToken = async (): Promise<string> => {
         throw new Error("No se encontro refresh token.");
     }
 
+    if (!getCsrfToken()) {
+        const csrfResponse = await api.get<{ csrfToken?: string }>(AUTH_ENDPOINTS.csrf);
+        if (csrfResponse.data.csrfToken) {
+            setCsrfToken(csrfResponse.data.csrfToken);
+        }
+    }
+
     const response = await api.post<AuthResponse>(AUTH_ENDPOINTS.refresh, {
         refresh,
     });
@@ -366,7 +374,8 @@ export const getApiErrorMessage = (
     fallback = "No se pudo completar la solicitud.",
 ): string => {
     const isTechnicalMessage = (value: string): boolean =>
-        /\b(FOR UPDATE|Traceback|IntegrityError|OperationalError|ProgrammingError|DatabaseError|SELECT|INSERT|UPDATE|DELETE FROM)\b/i.test(value);
+        /\b(FOR UPDATE|Traceback|IntegrityError|OperationalError|ProgrammingError|DatabaseError|SELECT|INSERT|UPDATE|DELETE FROM)\b/i.test(value) ||
+        /<!doctype html|<html[\s>]|django urls|urlconf|debug\s*=\s*true/i.test(value);
 
     const cleanMessage = (value: unknown): string | null => {
         if (typeof value !== "string") return null;
@@ -380,7 +389,7 @@ export const getApiErrorMessage = (
             return isTechnicalMessage(errorDetailMatch[2]) ? null : errorDetailMatch[2];
         }
 
-        return trimmed;
+        return trimmed.length <= 800 ? trimmed : null;
     };
 
     if (axios.isAxiosError<ApiErrorResponse>(error)) {
@@ -497,12 +506,22 @@ export const DEBT_ENDPOINTS = {
     preview: "/api/debts/preview/",
     list: "/api/debts/",
     importContract: "/api/debts/import-contract/",
+    documentCandidates: "/api/debts/document-candidates/",
+    documentCandidate: (candidateId: string) => `/api/debts/document-candidates/${candidateId}/`,
+    unlockDocument: (candidateId: string) => `/api/debts/document-candidates/${candidateId}/unlock/`,
+    confirmDocument: (candidateId: string) => `/api/debts/document-candidates/${candidateId}/confirm/`,
+    reconcileDocument: (candidateId: string) => `/api/debts/document-candidates/${candidateId}/reconcile/`,
+    discardDocument: (candidateId: string) => `/api/debts/document-candidates/${candidateId}/discard/`,
+    creditCardStatements: "/api/debts/credit-card-statements/",
     detail: (debtId: string) => `/api/debts/${debtId}/`,
+    paymentAccounts: "/api/debts/payment-accounts/",
     installments: (debtId: string) => `/api/debts/${debtId}/installments/`,
     payments: (debtId: string) => `/api/debts/${debtId}/payments/`,
     extraPaymentPreview: (debtId: string) => `/api/debts/${debtId}/extra-payment/preview/`,
     extraPayment: (debtId: string) => `/api/debts/${debtId}/extra-payment/`,
     simulateMicroLoan: (debtId: string) => `/api/debts/${debtId}/simulate-micro-loan-payment/`,
+    amortizationSimulation: (debtId: string) => `/api/debts/${debtId}/amortization-simulation/`,
+    payoffQuote: (debtId: string) => `/api/debts/${debtId}/payoff-quote/`,
 } as const;
 
 export type MoneyString = string;
@@ -528,6 +547,8 @@ export type DebtInstallment = {
     ending_balance: MoneyString;
     paid_amount: MoneyString;
     paid_date: string | null;
+    remaining_amount: MoneyString;
+    payment_status: "paid" | "pending" | "overdue";
     budget_line_item_id: string | null;
 };
 
@@ -539,6 +560,7 @@ export type Debt = {
     status: string;
     status_name: string;
     name: string;
+    account: string | null;
     principal_amount: MoneyString;
     current_balance: MoneyString;
     annual_interest_rate: MoneyString;
@@ -553,6 +575,8 @@ export type Debt = {
     fee_amount: MoneyString;
     costs_estimated: boolean;
     schedule_generated_at: string | null;
+    payoff_quote_amount: MoneyString | null;
+    payoff_quote_date: string | null;
     installments_count: number;
     paid_installments_count: number;
     next_installment: DebtInstallment | null;
@@ -585,6 +609,223 @@ export type Debt = {
     estimated_late_fee?: MoneyString;
     current_payoff_amount?: MoneyString;
     tcem?: MoneyString | null;
+    credit_card_summary?: CreditCardSummary | null;
+    financial_summary: DebtFinancialSummary;
+    schedule_summary: DebtScheduleSummary;
+};
+
+export type DebtFinancialSummary = {
+    principal: MoneyString;
+    current_balance: MoneyString;
+    capital_amortized: MoneyString;
+    progress_percent: MoneyString;
+    next_payment: MoneyString;
+    next_payment_date: string | null;
+    payoff_amount: MoneyString;
+    payoff_breakdown: {
+        principal: MoneyString;
+        accrued_interest: MoneyString;
+        accrued_insurance: MoneyString;
+        fees: MoneyString;
+        accrual_days: number;
+        source: "bank_quote" | "bank_quote_projection" | "system_estimate";
+        quote_date: string | null;
+        official_adjustment: MoneyString;
+        daily_cost: MoneyString;
+        accrued_since_reference: MoneyString;
+        reference_date: string | null;
+    };
+};
+
+export type DebtScheduleSummary = {
+    principal: MoneyString;
+    interest: MoneyString;
+    insurance: MoneyString;
+    fees: MoneyString;
+    total: MoneyString;
+    paid: MoneyString;
+};
+
+export type DebtPortfolioSummary = {
+    currency: string;
+    active_debts: number;
+    active_balance: MoneyString;
+    original_principal: MoneyString;
+    capital_amortized: MoneyString;
+    progress_percent: MoneyString;
+    upcoming_30d: MoneyString;
+    overdue_installments: number;
+    pending_documents: number;
+    data_complete: boolean;
+};
+
+export type CreditCardSummary = {
+    statement_id: string | null;
+    statement_total: MoneyString;
+    identified_billed_amount: MoneyString;
+    unidentified_billed_amount: MoneyString;
+    payments_applied: MoneyString;
+    credits_applied: MoneyString;
+    billed_pending: MoneyString;
+    unbilled_debt: MoneyString;
+    total_debt: MoneyString;
+    period_start: string | null;
+    period_end: string | null;
+    due_date: string | null;
+    minimum_payment: MoneyString;
+    status: string | null;
+};
+
+export type DebtDocumentFields = {
+    institution_name?: string;
+    card_last4?: string;
+    period_start?: string;
+    period_end?: string;
+    due_date?: string;
+    statement_total?: MoneyString;
+    minimum_payment?: MoneyString;
+    tea?: MoneyString;
+    tcea?: MoneyString;
+    credit_limit?: MoneyString;
+    currency?: string;
+    _debt_type_code?: string;
+    name?: string;
+    principal_amount?: MoneyString;
+    annual_interest_rate?: MoneyString;
+    disbursement_date?: string;
+    first_payment_date?: string;
+    total_installments?: number | string;
+    installment_amount?: MoneyString;
+    generate_schedule?: boolean;
+    _evidence?: string[];
+    _classification?: "loan_document" | "credit_card_statement" | "unknown" | "not_financial";
+    _classification_reason?: string;
+};
+
+export type DebtSimulationStrategy =
+    | "no-extra"
+    | "same-payment"
+    | "reduce-payment"
+    | "custom-payment"
+    | "cancel-total";
+
+export type DebtSimulationRow = {
+    installment_number: number;
+    due_date: string;
+    payment: MoneyString;
+    principal: MoneyString;
+    interest: MoneyString;
+    insurance: MoneyString;
+    fees: MoneyString;
+    extra: MoneyString;
+    ending_balance: MoneyString;
+};
+
+export type DebtSimulationScenario = {
+    key: DebtSimulationStrategy;
+    label: string;
+    monthly_payment: MoneyString;
+    months: number;
+    total_interest: MoneyString;
+    total_insurance: MoneyString;
+    total_fees: MoneyString;
+    total_to_pay: MoneyString;
+    interest_savings: MoneyString;
+    months_saved: number;
+    projected_end_date: string | null;
+    schedule: DebtSimulationRow[];
+    available?: boolean;
+    payoff_source?: "bank_quote" | "bank_quote_projection" | "system_estimate";
+    payoff_quote_date?: string | null;
+};
+
+export type DebtAmortizationSimulation = {
+    currency: string;
+    debt: {
+        id: string;
+        name: string;
+        balance: MoneyString;
+        tea: MoneyString;
+        tcea: MoneyString;
+        costs_estimated: boolean;
+    };
+    current: DebtSimulationScenario;
+    selected_strategy: DebtSimulationStrategy;
+    selected: DebtSimulationScenario;
+    scenarios: DebtSimulationScenario[];
+    liquidity: {
+        currency: string;
+        available: MoneyString;
+        committed_30d: MoneyString;
+        minimum_reserve: MoneyString;
+        safe_to_use: MoneyString;
+        after_extra: MoneyString;
+        status: "not-evaluated" | "risky" | "incomplete" | "healthy";
+        message: string;
+        data_complete: boolean;
+        pending_candidates: number;
+        unmapped_accounts: number;
+        has_unconverted_currencies: boolean;
+    };
+    recommendation: string;
+    assumptions: {
+        uses_tea: boolean;
+        includes_insurance: boolean;
+        includes_fixed_fees: boolean;
+        official_quote_required: boolean;
+        message: string;
+    };
+};
+
+export type DebtDocumentCandidate = {
+    id: string;
+    institution: string | null;
+    institution_name: string;
+    statement: string | null;
+    debt: string | null;
+    document_type: "credit_card_statement" | "credit_card" | "loan" | "other_debt";
+    status: "locked" | "pending" | "needs_input" | "confirmed" | "discarded" | "needs_review";
+    filename: string;
+    encrypted: boolean;
+    extracted_fields: DebtDocumentFields;
+    missing_fields: string[];
+    parse_source: string;
+    confidence: MoneyString;
+    created_at: string;
+    updated_at: string;
+};
+
+export type CreditCardStatementLine = {
+    id: string;
+    kind: "purchase" | "charge" | "credit" | "unidentified";
+    amount: MoneyString;
+    description: string;
+    occurred_at: string;
+    transaction: string | null;
+};
+
+export type CreditCardStatement = {
+    id: string;
+    debt: string;
+    account: string;
+    institution_name: string;
+    card_last4: string;
+    period_start: string;
+    period_end: string;
+    due_date: string;
+    statement_total: MoneyString;
+    minimum_payment: MoneyString;
+    payments_applied: MoneyString;
+    credits_applied: MoneyString;
+    identified_billed_amount: MoneyString;
+    unidentified_billed_amount: MoneyString;
+    billed_pending: MoneyString;
+    tea: MoneyString | null;
+    tcea: MoneyString | null;
+    credit_limit: MoneyString | null;
+    currency: string;
+    status: string;
+    lines: CreditCardStatementLine[];
 };
 
 export type DebtCreatePayload = {
@@ -599,6 +840,7 @@ export type DebtCreatePayload = {
     disbursement_date: string;
     first_payment_date?: string | null;
     generate_schedule?: boolean;
+    mark_past_installments_paid?: boolean;
 
     // Micro loan fields
     provider_name?: string;
@@ -640,6 +882,8 @@ export type DebtPayment = {
     projected_end_date: string | null;
     strategy_applied: string | null;
     notes: string | null;
+    account: string | null;
+    transaction: string | null;
     created_at: string;
 };
 
@@ -651,11 +895,13 @@ export type DebtPaymentPayload = {
     strategy_applied?: string | null;
     notes?: string | null;
     budget_allocation?: string | null;
+    account: string;
 };
 
 export type DebtListResponse = {
     success: boolean;
     results: Debt[];
+    summary: DebtPortfolioSummary;
 };
 
 export type DebtCreateResponse = {
@@ -675,12 +921,14 @@ export type DebtPaymentResponse = {
 export type DebtSchedulePreviewPayload = {
     principal_amount: number | string;
     annual_interest_rate?: number | string;
-    installment_amount?: number | string | null;
+    tcea?: number | string;
+    installment_amount: number | string;
     insurance_annual_rate?: number | string;
     fee_amount?: number | string;
     total_installments: number | string;
     disbursement_date: string;
     first_payment_date: string;
+    day_count_basis?: 360 | 365;
 };
 
 export type DebtSchedulePreviewItem = {
@@ -692,6 +940,7 @@ export type DebtSchedulePreviewItem = {
     interest_component: MoneyString;
     insurance_amount: MoneyString;
     fees_amount: MoneyString;
+    cost_component: MoneyString;
     total_payment: MoneyString;
     ending_balance: MoneyString;
 };
@@ -701,6 +950,12 @@ export type DebtSchedulePreviewResponse = {
     monthly_effective_rate: MoneyString;
     installment_amount: MoneyString;
     tcea: MoneyString;
+    total_to_pay: MoneyString;
+    finance_cost: MoneyString;
+    day_count_basis: 360 | 365;
+    rate_source: "provided_tea" | "provided_tcea" | "provided_tea_and_tcea" | "inferred_from_payments";
+    costs_estimated: boolean;
+    calculation_message: string;
     installments: DebtSchedulePreviewItem[];
 };
 
@@ -990,12 +1245,46 @@ export const getDebtTypes = async (): Promise<DebtType[]> => {
 };
 
 export const getDebts = async (): Promise<Debt[]> => {
+    const response = await getDebtPortfolio();
+    return response.results;
+};
+
+export const getDebtPortfolio = async (): Promise<DebtListResponse> => {
     const response = await api.get<DebtListResponse>(DEBT_ENDPOINTS.list);
-    return response.data.results;
+    return response.data;
 };
 
 export const getDebt = async (debtId: string): Promise<Debt> => {
     const response = await api.get<Debt>(DEBT_ENDPOINTS.detail(debtId));
+    return response.data;
+};
+
+export const getDebtPaymentAccounts = async (): Promise<Account[]> => {
+    const response = await api.get<{ success: boolean; results: Account[] }>(
+        DEBT_ENDPOINTS.paymentAccounts,
+    );
+    return response.data.results;
+};
+
+export const archiveDebt = async (
+    debtId: string,
+): Promise<{ success: boolean; message: string; debt_id: string }> => {
+    const response = await api.delete<{
+        success: boolean;
+        message: string;
+        debt_id: string;
+    }>(DEBT_ENDPOINTS.detail(debtId));
+    return response.data;
+};
+
+export const updateDebtPayoffQuote = async (
+    debtId: string,
+    payload: { amount: number | string; quote_date: string },
+): Promise<{ success: boolean; message: string; debt: Debt }> => {
+    const response = await api.post<{ success: boolean; message: string; debt: Debt }>(
+        DEBT_ENDPOINTS.payoffQuote(debtId),
+        payload,
+    );
     return response.data;
 };
 
@@ -1004,15 +1293,94 @@ export const createDebt = async (payload: DebtCreatePayload): Promise<DebtCreate
     return response.data;
 };
 
-export const importDebtContract = async (file: File): Promise<DebtContractImportResponse> => {
+export const importDebtContract = async (
+    file: File,
+    password = "",
+): Promise<DebtContractImportResponse> => {
     const formData = new FormData();
     formData.append("file", file);
+    if (password) formData.append("password", password);
     const response = await api.post<DebtContractImportResponse>(DEBT_ENDPOINTS.importContract, formData, {
         headers: {
             "Content-Type": "multipart/form-data",
         },
     });
     return response.data;
+};
+
+export const getDebtDocumentCandidates = async (): Promise<DebtDocumentCandidate[]> => {
+    const response = await api.get<{ results: DebtDocumentCandidate[] }>(
+        DEBT_ENDPOINTS.documentCandidates,
+    );
+    return response.data.results;
+};
+
+export const updateDebtDocumentCandidate = async (
+    candidateId: string,
+    extractedFields: DebtDocumentFields,
+): Promise<DebtDocumentCandidate> => {
+    const response = await api.patch<DebtDocumentCandidate>(
+        DEBT_ENDPOINTS.documentCandidate(candidateId),
+        extractedFields,
+    );
+    return response.data;
+};
+
+export const unlockDebtDocument = async (
+    candidateId: string,
+    password: string,
+    file?: File | null,
+): Promise<DebtDocumentCandidate> => {
+    const formData = new FormData();
+    formData.append("password", password);
+    if (file) formData.append("file", file);
+    const response = await api.post<DebtDocumentCandidate>(
+        DEBT_ENDPOINTS.unlockDocument(candidateId),
+        formData,
+        { headers: { "Content-Type": "multipart/form-data" } },
+    );
+    return response.data;
+};
+
+export const confirmDebtDocument = async (
+    candidateId: string,
+    extractedFields: DebtDocumentFields,
+): Promise<{
+    candidate: DebtDocumentCandidate;
+    statement: CreditCardStatement | null;
+    debt: Debt | null;
+}> => {
+    const response = await api.post<{
+        candidate: DebtDocumentCandidate;
+        statement: CreditCardStatement | null;
+        debt: Debt | null;
+    }>(DEBT_ENDPOINTS.confirmDocument(candidateId), extractedFields);
+    return response.data;
+};
+
+export const reconcileDebtDocument = async (
+    candidateId: string,
+): Promise<CreditCardStatement> => {
+    const response = await api.post<CreditCardStatement>(
+        DEBT_ENDPOINTS.reconcileDocument(candidateId),
+    );
+    return response.data;
+};
+
+export const discardDebtDocument = async (
+    candidateId: string,
+): Promise<DebtDocumentCandidate> => {
+    const response = await api.post<DebtDocumentCandidate>(
+        DEBT_ENDPOINTS.discardDocument(candidateId),
+    );
+    return response.data;
+};
+
+export const getCreditCardStatements = async (): Promise<CreditCardStatement[]> => {
+    const response = await api.get<{ results: CreditCardStatement[] }>(
+        DEBT_ENDPOINTS.creditCardStatements,
+    );
+    return response.data.results;
 };
 
 export const previewDebtSchedule = async (
@@ -1095,6 +1463,23 @@ export const simulateMicroLoanPayment = async (
         payload,
     );
     return response.data;
+};
+
+export const simulateDebtAmortization = async (
+    debtId: string,
+    payload: {
+        strategy: DebtSimulationStrategy;
+        monthly_extra?: number | string;
+        one_time_extra?: number | string;
+        one_time_period?: number;
+        custom_payment?: number | string;
+    },
+): Promise<DebtAmortizationSimulation> => {
+    const response = await api.post<{
+        success: boolean;
+        simulation: DebtAmortizationSimulation;
+    }>(DEBT_ENDPOINTS.amortizationSimulation(debtId), payload);
+    return response.data.simulation;
 };
 
 export default api;

@@ -13,10 +13,63 @@ export type Account = {
   name: string;
   description: string | null;
   balance: MoneyValue;
+  credit_limit: MoneyValue | null;
   account_type: string;
   account_type_name: string;
+  institution_name: string | null;
+  currency: string;
+  masked_reference: string | null;
+  source: "manual" | "agent" | "system";
+  mapping_status: "unmapped" | "pending" | "linked";
+  is_provisional: boolean;
+  last_reconciled_at: string | null;
+  internal_reference: string;
+  display_reference: string;
+  display_institution: string;
+  external_mappings: ExternalAccountMapping[];
+  card_account_associations: CardAccountAssociation[];
+  credit_card_summary: CreditCardAccountSummary | null;
   status_name: string;
   created_at: string;
+};
+
+export type CreditCardAccountSummary = {
+  statement_id: string | null;
+  statement_total: MoneyValue;
+  identified_billed_amount: MoneyValue;
+  unidentified_billed_amount: MoneyValue;
+  payments_applied: MoneyValue;
+  credits_applied: MoneyValue;
+  billed_pending: MoneyValue;
+  unbilled_debt: MoneyValue;
+  total_debt: MoneyValue;
+  period_start: string | null;
+  period_end: string | null;
+  due_date: string | null;
+  minimum_payment: MoneyValue;
+  status: string | null;
+};
+
+export type CardAccountAssociation = {
+  id: string;
+  institution_name: string;
+  card_last4: string;
+  account_references: string[];
+  status: "yes" | "partial";
+  response_source: string;
+  responded_at: string | null;
+};
+
+export type ExternalAccountMapping = {
+  id: string;
+  institution: string | null;
+  institution_name: string;
+  masked_reference: string;
+  display_name: string;
+  reference_kind: "account" | "card" | "wallet" | "unknown";
+  is_primary: boolean;
+  verified_at: string | null;
+  verification_source: string;
 };
 
 export type Category = {
@@ -39,7 +92,41 @@ export type WalletTransaction = {
   amount: MoneyValue;
   description: string | null;
   date: string;
+  source: "manual" | "agent" | "debt" | "saving" | "investment" | "transfer";
+  flow_direction: "income" | "outflow" | "transfer_in" | "transfer_out" | "neutral";
+  currency: string;
+  transfer_group: string | null;
+  balance_after: MoneyValue | null;
   created_at: string;
+};
+
+export type AccountFlowPoint = {
+  year: number;
+  month: number;
+  income: MoneyValue;
+  outflow: MoneyValue;
+  net: MoneyValue;
+};
+
+export type AccountOverview = {
+  success: boolean;
+  period: { year: number; month: number };
+  available_balance: MoneyValue;
+  base_currency: string;
+  balances_by_currency: Record<string, MoneyValue>;
+  has_unconverted_currencies: boolean;
+  month_income: MoneyValue;
+  month_outflow: MoneyValue;
+  month_real_income: MoneyValue;
+  month_real_expense: MoneyValue;
+  month_cash_in: MoneyValue;
+  month_cash_out: MoneyValue;
+  flow_history: AccountFlowPoint[];
+  pending_candidates: number;
+  first_pending_candidate_id: string | null;
+  provisional_accounts: number;
+  accounts: Account[];
+  recent_transactions: WalletTransaction[];
 };
 
 export type SavingGoal = {
@@ -51,6 +138,8 @@ export type SavingGoal = {
   current_amount: MoneyValue;
   target_date: string | null;
   priority: "low" | "medium" | "high";
+  target_account: string | null;
+  monthly_planned_amount: MoneyValue;
   progress_percent: number;
 };
 
@@ -72,6 +161,112 @@ export type DashboardAction = {
   message: string;
   priority: "LOW" | "MEDIUM" | "HIGH" | "CRITICAL" | string;
   action?: string | null;
+};
+
+export type FinancialIntelligence = {
+  period: { year: number; month: number };
+  generated_at?: string;
+  summary: {
+    headline: string;
+    detail: string;
+    signals: string[];
+  };
+  projection: {
+    income_recorded?: number;
+    outflow_recorded?: number;
+    income_projected?: number;
+    outflow_projected?: number;
+    upcoming_known?: number;
+    current_liquidity?: number;
+    projected_closing_balance?: number;
+    status?: "risk" | "tight" | "healthy";
+    reason?: string;
+  };
+  subscriptions: Array<{
+    merchant: string;
+    amount: number;
+    frequency: string;
+    occurrences: number;
+    next_charge_date: string;
+    confidence: "high" | "medium";
+    reason: string;
+  }>;
+  upcoming_payments: Array<{
+    source: "scheduled" | "debt" | "detected_subscription";
+    name: string;
+    date: string;
+    amount: number;
+    category: string;
+  }>;
+  anomalies: Array<{
+    transaction_id: string;
+    merchant: string;
+    date: string;
+    amount: number;
+    usual_amount: number;
+    difference_percent: number;
+    reason: string;
+  }>;
+  spending_leaks: Array<{
+    merchant: string;
+    occurrences: number;
+    total_90_days: number;
+    average: number;
+    reason: string;
+  }>;
+  trends: Array<{
+    category: string;
+    current_amount: number;
+    previous_amount: number;
+    change_amount: number;
+    change_percent: number | null;
+    direction: "up" | "down";
+    reason: string;
+  }>;
+  possible_duplicates: Array<{
+    date: string;
+    merchant: string;
+    amount: number;
+    count: number;
+    transaction_ids: string[];
+    reason: string;
+  }>;
+  dynamic_budget: {
+    available: boolean;
+    message?: string;
+    items: Array<{
+      line_item_id: string;
+      name: string;
+      planned: number;
+      spent: number;
+      remaining: number;
+      pace_percent: number;
+      suggestion: string;
+    }>;
+  };
+  smart_goals: Array<{
+    goal_id: string;
+    name: string;
+    gap: number;
+    required_monthly: number;
+    planned_monthly: number;
+    feasible: boolean;
+    target_date: string | null;
+    reason: string;
+  }>;
+  recommendations: Array<{
+    priority: "low" | "medium" | "high" | "critical";
+    type: string;
+    title: string;
+    message: string;
+    action: string | null;
+  }>;
+  method: {
+    engine: string;
+    uses_ai: boolean;
+    currency: string;
+    notice?: string;
+  };
 };
 
 export type FinancialDashboard = {
@@ -101,7 +296,32 @@ export type FinancialDashboard = {
     active_debt_balance: number;
     critical_debts: number;
   };
+  debt_health?: {
+    on_time_payments: number;
+    overdue_installments: number;
+    debt_burden_percent: number;
+    coverage_months: number;
+    balance_trend: number;
+  };
+  agent_review?: {
+    pending_candidates: number;
+    uncategorized_movements: number;
+    unmapped_accounts: number;
+  };
   next_actions: DashboardAction[];
+  data_quality?: {
+    is_complete: boolean;
+    pending_candidates: number;
+    unmapped_accounts: number;
+    message: string;
+  };
+  balances_by_currency?: Record<string, MoneyValue>;
+  has_unconverted_currencies?: boolean;
+  health?: {
+    tone: "risk" | "strong" | "steady" | "neutral";
+    message: string;
+  };
+  financial_intelligence?: FinancialIntelligence;
 };
 
 export type MarketAssetType = {
@@ -146,6 +366,21 @@ export type InvestmentPosition = {
   notes: string | null;
 };
 
+export type InvestmentOperation = {
+  id: string;
+  asset: string;
+  asset_symbol: string;
+  kind: "BUY" | "SELL" | "DIVIDEND" | "INTEREST";
+  quantity: MoneyValue;
+  price: MoneyValue;
+  amount: MoneyValue;
+  date: string;
+  notes: string | null;
+  account: string;
+  wallet_transaction: string;
+  created_at: string;
+};
+
 export type CreditProfile = {
   success: boolean;
   score: number;
@@ -167,7 +402,15 @@ export const FINANCE_ENDPOINTS = {
   dashboard: "/api/wallets/dashboard/",
   accountTypes: "/api/wallets/account-types/",
   accounts: "/api/wallets/accounts/",
+  accountsOverview: "/api/wallets/accounts/overview/",
+  accountDetail: (accountId: string) => `/api/wallets/accounts/${accountId}/`,
+  externalMapping: (mappingId: string) =>
+    `/api/integrations/account-mappings/${mappingId}/`,
   transactions: "/api/wallets/transactions/",
+  transactionDetail: (transactionId: string) =>
+    `/api/wallets/transactions/${transactionId}/`,
+  transactionReconciliation: (transactionId: string) =>
+    `/api/wallets/transactions/${transactionId}/reconciliation/`,
   categories: "/api/wallets/categories/",
   savingGoals: "/api/wallets/saving-goals/",
   savingGoalContributions: (goalId: string) =>
@@ -202,16 +445,76 @@ export const getAccounts = async (): Promise<Account[]> => {
   return response.data.results;
 };
 
+export const getAccountOverview = async (
+  year?: number,
+  month?: number,
+): Promise<AccountOverview> => {
+  const response = await api.get<AccountOverview>(FINANCE_ENDPOINTS.accountsOverview, {
+    params: { year, month },
+  });
+  return response.data;
+};
+
 export const createAccount = async (payload: {
   name: string;
   description?: string | null;
   account_type: string;
+  institution_name?: string | null;
+  currency?: string;
+  masked_reference?: string | null;
+  credit_limit?: MoneyValue | null;
+  opening_balance?: MoneyValue;
 }): Promise<Account> => {
   const response = await api.post<{ success: boolean; account: Account }>(
     FINANCE_ENDPOINTS.accounts,
     payload,
   );
   return response.data.account;
+};
+
+export const updateAccount = async (
+  accountId: string,
+  payload: {
+    name?: string;
+    description?: string | null;
+    account_type?: string;
+    institution_name?: string | null;
+    currency?: string;
+    masked_reference?: string | null;
+    credit_limit?: MoneyValue | null;
+    mapping_status?: Account["mapping_status"];
+    associate_provisional?: string;
+  },
+): Promise<Account> => {
+  const response = await api.patch<{ success: boolean; account: Account }>(
+    FINANCE_ENDPOINTS.accountDetail(accountId),
+    payload,
+  );
+  return response.data.account;
+};
+
+export const archiveAccount = async (accountId: string): Promise<void> => {
+  await api.delete(FINANCE_ENDPOINTS.accountDetail(accountId));
+};
+
+export const updateExternalAccountMapping = async (
+  mappingId: string,
+  payload: {
+    account?: string;
+    display_name?: string;
+    reference_kind?: ExternalAccountMapping["reference_kind"];
+    is_primary?: boolean;
+  },
+): Promise<ExternalAccountMapping> => {
+  const response = await api.patch<ExternalAccountMapping>(
+    FINANCE_ENDPOINTS.externalMapping(mappingId),
+    payload,
+  );
+  return response.data;
+};
+
+export const unlinkExternalAccountMapping = async (mappingId: string): Promise<void> => {
+  await api.delete(FINANCE_ENDPOINTS.externalMapping(mappingId));
 };
 
 export const getCategories = async (type?: string): Promise<Category[]> => {
@@ -243,11 +546,55 @@ export const createTransaction = async (payload: {
   return response.data.transaction;
 };
 
-export const getSavingGoals = async (): Promise<SavingGoal[]> => {
-  const response = await api.get<{ success: boolean; results: SavingGoal[] }>(
+export const updateTransaction = async (
+  transactionId: string,
+  payload: {
+    account?: string;
+    category?: string;
+    amount?: number | string;
+    date?: string;
+    description?: string | null;
+  },
+): Promise<WalletTransaction> => {
+  const response = await api.patch<{ success: boolean; transaction: WalletTransaction }>(
+    FINANCE_ENDPOINTS.transactionDetail(transactionId),
+    payload,
+  );
+  return response.data.transaction;
+};
+
+export const deleteTransaction = async (transactionId: string): Promise<void> => {
+  await api.delete(FINANCE_ENDPOINTS.transactionDetail(transactionId));
+};
+
+export type SavingGuidance = {
+  essential_monthly: MoneyValue;
+  basic_emergency_target: MoneyValue;
+  recommended_emergency_target: MoneyValue;
+  message: string;
+};
+
+export type SavingSummary = {
+  target_amount: MoneyValue;
+  current_amount: MoneyValue;
+  progress_percent: MoneyValue;
+  active_goals: number;
+};
+
+export const getSavingGoals = async (): Promise<{
+  goals: SavingGoal[];
+  guidance: SavingGuidance;
+  summary: SavingSummary;
+}> => {
+  const response = await api.get<{
+    success: boolean;
+    results: SavingGoal[];
+    guidance: SavingGuidance;
+    summary: SavingSummary;
+  }>(
     FINANCE_ENDPOINTS.savingGoals,
   );
-  return response.data.results;
+  return { goals: response.data.results, guidance: response.data.guidance, summary: response.data.summary };
 };
 
 export const createSavingGoal = async (payload: {
@@ -257,6 +604,8 @@ export const createSavingGoal = async (payload: {
   target_amount: number | string;
   target_date?: string | null;
   priority?: SavingGoal["priority"];
+  target_account?: string | null;
+  monthly_planned_amount?: number | string;
 }): Promise<SavingGoal> => {
   const response = await api.post<{ success: boolean; goal: SavingGoal }>(
     FINANCE_ENDPOINTS.savingGoals,
@@ -267,7 +616,12 @@ export const createSavingGoal = async (payload: {
 
 export const createSavingGoalContribution = async (
   goalId: string,
-  payload: { amount: number | string; date: string; description?: string | null },
+  payload: {
+    amount: number | string;
+    date: string;
+    source_account: string;
+    description?: string | null;
+  },
 ): Promise<SavingGoal> => {
   const response = await api.post<{ success: boolean; goal: SavingGoal }>(
     FINANCE_ENDPOINTS.savingGoalContributions(goalId),
@@ -331,6 +685,23 @@ export const createInvestmentPosition = async (payload: {
     payload,
   );
   return response.data.position;
+};
+
+export const createInvestmentOperation = async (payload: {
+  asset: string;
+  account: string;
+  kind: InvestmentOperation["kind"];
+  quantity?: number | string;
+  price?: number | string;
+  amount?: number | string;
+  date: string;
+  notes?: string | null;
+}): Promise<InvestmentOperation> => {
+  const response = await api.post<{ success: boolean; transaction: InvestmentOperation }>(
+    FINANCE_ENDPOINTS.investmentTransactions,
+    payload,
+  );
+  return response.data.transaction;
 };
 
 export const getCreditProfile = async (): Promise<CreditProfile> => {

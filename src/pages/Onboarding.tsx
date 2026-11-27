@@ -35,6 +35,7 @@ const gmailErrorMessages: Record<string, string> = {
   state_invalid_or_expired: "La sesión de conexión venció o ya fue utilizada. Inicia la conexión nuevamente.",
   session_invalid: "No pudimos asociar la autorización a tu sesión. Inicia sesión e inténtalo otra vez.",
   gmail_not_configured: "La conexión real de Gmail aún no está configurada en el servidor.",
+  gmail_connection_unavailable: "Google tardó demasiado en responder. Tu configuración está segura; inicia la conexión nuevamente en unos segundos.",
   token_exchange_failed: "Google no pudo completar la conexión. Inténtalo nuevamente.",
 };
 
@@ -98,6 +99,8 @@ export default function Onboarding() {
   const [relationship, setRelationship] = useState("");
   const [grossAmount, setGrossAmount] = useState("");
   const [executionDay, setExecutionDay] = useState("25");
+  const [incomeInstitution, setIncomeInstitution] = useState("");
+  const [incomeAccountLast4, setIncomeAccountLast4] = useState("");
   const [selectedBankIds, setSelectedBankIds] = useState<string[]>([]);
   const [manualBanks, setManualBanks] = useState<ManualBank[]>([]);
   const [verificationCode, setVerificationCode] = useState("");
@@ -113,12 +116,23 @@ export default function Onboarding() {
     description: item.description,
   })), [relationships]);
 
+  const bankOptions = useMemo<AutocompleteOption[]>(() => banks.map((bank) => ({
+    value: bank.id,
+    label: bank.name,
+    description: bank.code,
+  })), [banks]);
+
   const hydrate = useCallback((nextProfile: OnboardingProfile) => {
     if (nextProfile.current_step !== "complete") setCurrentStep(nextProfile.current_step);
     if (nextProfile.gross_amount) setGrossAmount(String(nextProfile.gross_amount));
     if (nextProfile.labor_relationship) setRelationship(String(nextProfile.labor_relationship));
     if (nextProfile.execution_day) setExecutionDay(String(nextProfile.execution_day));
-    setSelectedBankIds(nextProfile.selected_banks.flatMap((item) => item.institution ? [item.institution] : []));
+    if (nextProfile.income_institution) setIncomeInstitution(String(nextProfile.income_institution));
+    setIncomeAccountLast4(nextProfile.income_account_last4 || "");
+    setSelectedBankIds(Array.from(new Set([
+      ...nextProfile.selected_banks.flatMap((item) => item.institution ? [item.institution] : []),
+      ...(nextProfile.income_institution ? [String(nextProfile.income_institution)] : []),
+    ])));
     setManualBanks(nextProfile.selected_banks.flatMap((item) => item.custom_sender ? [{ name: item.custom_name, sender: item.custom_sender }] : []));
     setTelegramConsent(nextProfile.telegram_verified);
   }, []);
@@ -199,8 +213,12 @@ export default function Onboarding() {
     event.preventDefault();
     const amount = Number(grossAmount);
     const day = Number(executionDay);
-    if (!relationship || !Number.isFinite(amount) || amount <= 0 || day < 1 || day > 31) {
-      setError("Completa una relación laboral, un ingreso válido y un día entre 1 y 31.");
+    if (!relationship || !Number.isFinite(amount) || amount <= 0 || day < 1 || day > 31 || !incomeInstitution) {
+      setError("Completa tu relación laboral, ingreso, día de pago y el banco de tu cuenta de ingresos.");
+      return;
+    }
+    if (incomeAccountLast4 && !/^\d{4}$/.test(incomeAccountLast4)) {
+      setError("Si deseas identificar tu cuenta con los últimos dígitos, ingresa exactamente 4 números.");
       return;
     }
     setBusy(true);
@@ -210,7 +228,14 @@ export default function Onboarding() {
         gross_amount: amount.toFixed(2),
         labor_relationship: relationship,
         execution_day: day,
+        income_institution: incomeInstitution,
+        income_account_last4: incomeAccountLast4,
       });
+      setSelectedBankIds((current) => (
+        current.includes(incomeInstitution)
+          ? current
+          : [...current, incomeInstitution]
+      ));
       hydrate(next);
       setCurrentStep("banks");
     } catch (requestError) {
@@ -351,6 +376,32 @@ export default function Onboarding() {
               type="number" 
               value={executionDay} />
           </div>
+          <div className="auth-field-grid">
+            <Autocomplete
+              id="income-institution"
+              label="Banco de tu cuenta de ingresos"
+              options={bankOptions}
+              value={incomeInstitution}
+              onChange={(value) => setIncomeInstitution(String(value))}
+              placeholder="Busca BCP, Interbank..."
+              required
+            />
+            <AuthInput
+              icon="credit-card"
+              id="income-account-last4"
+              inputMode="numeric"
+              label="Últimos 4 dígitos (opcional)"
+              maxLength={4}
+              name="income_account_last4"
+              onChange={(event) => setIncomeAccountLast4(event.target.value.replace(/\D/g, "").slice(0, 4))}
+              placeholder="Ej. 4178"
+              type="text"
+              value={incomeAccountLast4}
+            />
+          </div>
+          <p className="onboarding-field-hint">
+            Los 4 dígitos son opcionales. Si los omites, después de conectar Gmail Rédito intentará identificar una única cuenta o tarjeta de débito del banco seleccionado; si hay dudas te pedirá elegir y nunca inventará una referencia.
+          </p>
           <button className="primary-action" disabled={busy} type="submit">{busy ? "Guardando..." : "Continuar con mis bancos"}</button>
         </form>
       )}

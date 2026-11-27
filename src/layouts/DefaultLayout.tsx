@@ -203,6 +203,7 @@ function DefaultLayout() {
               aria-label={item.title}
             >
               <TablerIcon name={item.icon} />
+              <span className="rail-link-label">{item.mobileTitle}</span>
             </NavLink>
           ))}
         </nav>

@@ -36,7 +36,7 @@ export default function Autocomplete({
   onChange,
   placeholder = "Buscar...",
   error,
-  required,
+  required
 }: AutocompleteProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [search, setSearch] = useState("");
@@ -176,8 +176,8 @@ export default function Autocomplete({
         <input
           id={id}
           type="text"
-          className="autocomplete-input"
-          value={search}
+          className="autocomplete-input bg-transparent!"
+          value={isOpen ? search : selectedOption?.label ?? ""}
           onChange={handleInputChange}
           onFocus={handleFocus}
           onKeyDown={handleKeyDown}
@@ -187,7 +187,7 @@ export default function Autocomplete({
         />
 
         <div className="autocomplete-icons">
-          {search && (
+          {(isOpen ? search : selectedOption?.label) && (
             <button
               type="button"
               className="autocomplete-clear-btn"
@@ -213,7 +213,10 @@ export default function Autocomplete({
             className="autocomplete-arrow-btn"
             onMouseDown={(e) => {
               e.preventDefault();
-              setIsOpen((current) => !current);
+              setIsOpen((current) => {
+                if (!current) setSearch(selectedOption?.label ?? "");
+                return !current;
+              });
             }}
             aria-label={isOpen ? "Cerrar opciones" : "Mostrar opciones"}
           >

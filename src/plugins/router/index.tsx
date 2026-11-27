@@ -8,12 +8,12 @@ import Onboarding from "../../pages/Onboarding";
 import { AuthGuard, GuestGuard } from "./guards";
 
 const Accounts = lazy(() => import("../../pages/Accounts"));
-const CreditProfile = lazy(() => import("../../pages/CreditProfile"));
 const Debts = lazy(() => import("../../pages/Debts"));
 const Home = lazy(() => import("../../pages/Home"));
 const Investments = lazy(() => import("../../pages/Investments"));
 const Integrations = lazy(() => import("../../pages/Integrations"));
 const MovementReview = lazy(() => import("../../pages/MovementReview"));
+const MovementReviewList = lazy(() => import("../../pages/MovementReviewList"));
 const MonthlyBudget = lazy(() => import("../../pages/MonthlyBudget"));
 const Savings = lazy(() => import("../../pages/Savings"));
 const Signup = lazy(() => import("../../pages/Signup"));
@@ -90,7 +90,7 @@ const router = createBrowserRouter([
           },
           {
             path: "/credit-profile",
-            element: withSuspense(<CreditProfile />),
+            element: <Navigate to="/debts#health" replace />,
           },
           {
             path: "/settings",
@@ -99,6 +99,10 @@ const router = createBrowserRouter([
           {
             path: "/movement-review/:candidateId",
             element: withSuspense(<MovementReview />),
+          },
+          {
+            path: "/movement-reviews",
+            element: withSuspense(<MovementReviewList />),
           },
         ],
       },

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import TablerIcon from "../components/TablerIcon";
 import { useToast } from "../components/Toast/useToast";
@@ -32,10 +32,8 @@ const formatDate = (value: string | null | undefined) => {
 };
 
 const getTransactionSign = (transaction: WalletTransaction) => {
-  const type = transaction.category_type_name?.toLowerCase() ?? "";
-  if (type.includes("ingreso")) return "+";
-  if (type.includes("egreso") || type.includes("gasto")) return "-";
-  return "";
+  if (transaction.flow_direction === "income" || transaction.flow_direction === "transfer_in") return "+";
+  return "-";
 };
 
 function Home() {
@@ -70,13 +68,6 @@ function Home() {
     };
   }, [show]);
 
-  const healthTone = useMemo(() => {
-    if (!dashboard) return "neutral";
-    if (dashboard.monthly.available_real < 0 || dashboard.credit.critical_debts > 0) return "risk";
-    if (dashboard.saving_goals.progress_percent >= 80 && dashboard.portfolio.positions_count > 0) return "strong";
-    return "steady";
-  }, [dashboard]);
-
   if (loading) {
     return (
       <div className="finance-dashboard loading-state">
@@ -91,8 +82,8 @@ function Home() {
       <div className="finance-dashboard empty-state">
         <TablerIcon name="wallet" />
         <h1>Tu tablero todavía no está listo</h1>
-        <p>Configura una cuenta, registra movimientos o crea tu presupuesto mensual.</p>
-        <Link className="primary-action" to="/budget/monthly">Ir al presupuesto</Link>
+        <p>Configura una cuenta para comenzar a conciliar tus movimientos.</p>
+        <Link className="primary-action" to="/accounts">Ir a Cuentas</Link>
       </div>
     );
   }
@@ -105,40 +96,49 @@ function Home() {
       icon: "wallet" as const,
     },
     {
-      label: "Disponible real",
-      value: formatMoney(dashboard.monthly.available_real),
-      helper: "Flujo del mes actual",
+      label: "Dinero disponible",
+      value: formatMoney(dashboard.accounts_balance),
+      helper: dashboard.has_unconverted_currencies ? "Liquidez en PEN; otras monedas separadas" : "Saldo conciliado en cuentas",
       icon: "cash" as const,
     },
     {
-      label: "Portafolio",
-      value: formatMoney(dashboard.portfolio.market_value),
-      helper: `${dashboard.portfolio.gain_loss_percent}% total`,
-      icon: "trending-up" as const,
+      label: "Flujo del mes",
+      value: formatMoney(dashboard.monthly.net_income_real),
+      helper: `${formatMoney(dashboard.monthly.income_real)} recibido`,
+      icon: "arrows-exchange" as const,
     },
     {
       label: "Deuda activa",
       value: formatMoney(dashboard.total_debt),
-      helper: `${dashboard.credit.critical_debts} alertas críticas`,
+      helper: `${dashboard.debt_health?.overdue_installments ?? dashboard.credit.critical_debts} cuotas vencidas`,
       icon: "credit-card" as const,
     },
   ];
+  const intelligence = dashboard.financial_intelligence;
 
   return (
     <div className="finance-dashboard">
-      <section className={`dashboard-hero ${healthTone}`} aria-labelledby="home-title">
+      <section className={`dashboard-hero ${dashboard.health?.tone ?? "neutral"}`} aria-labelledby="home-title">
         <div>
           <p className="eyebrow">Panel principal</p>
           <h1 id="home-title">Tu sistema financiero</h1>
           <p className="page-copy">
-            Controla liquidez, deudas, metas e inversión desde una sola vista.
+            {dashboard.health?.message ?? "Controla liquidez, deudas, metas e inversión desde una sola vista."}
           </p>
         </div>
         <div className="dashboard-hero-actions">
-          <Link to="/accounts" className="secondary-action">Agregar cuenta</Link>
-          <Link to="/budget/monthly" className="primary-action">Registrar movimiento</Link>
+          <Link to="/budget/monthly" className="secondary-action">Ver planificación</Link>
+          <Link to="/accounts" className="primary-action">Registrar movimiento</Link>
         </div>
       </section>
+
+      {dashboard.data_quality && !dashboard.data_quality.is_complete ? (
+        <section className="dashboard-data-quality">
+          <TablerIcon name="alert-triangle" />
+          <div><strong>Hay datos que todavía no están confirmados</strong><p>{dashboard.data_quality.message} Los indicadores pueden cambiar después de revisarlos.</p></div>
+          <Link to="/movement-reviews">Revisar ahora</Link>
+        </section>
+      ) : null}
 
       <section className="finance-summary-grid" aria-label="Indicadores financieros">
         {summaryCards.map((card) => (
@@ -152,6 +152,81 @@ function Home() {
           </article>
         ))}
       </section>
+
+      {intelligence ? (
+        <section className={`financial-intelligence-panel ${intelligence.projection.status ?? "neutral"}`} aria-labelledby="financial-analysis-title">
+          <header>
+            <div>
+              <p className="eyebrow">Análisis financiero del mes</p>
+              <h2 id="financial-analysis-title">{intelligence.summary.headline}</h2>
+              <p>{intelligence.summary.detail}</p>
+            </div>
+            <span className="analysis-method">
+              <TablerIcon name="chart-pie" /> Calculado por Rédito
+            </span>
+          </header>
+
+          <div className="intelligence-metrics">
+            <article>
+              <span>Cierre estimado</span>
+              <strong>{formatMoney(intelligence.projection.projected_closing_balance)}</strong>
+              <small>Con el ritmo y compromisos conocidos</small>
+            </article>
+            <article>
+              <span>Pagos próximos conocidos</span>
+              <strong>{formatMoney(intelligence.projection.upcoming_known)}</strong>
+              <small>{intelligence.upcoming_payments.length} en los próximos 30 días</small>
+            </article>
+            <article>
+              <span>Cobros recurrentes</span>
+              <strong>{intelligence.subscriptions.length}</strong>
+              <small>Detectados por frecuencia y monto</small>
+            </article>
+            <article>
+              <span>Revisiones pendientes</span>
+              <strong>{intelligence.possible_duplicates.length + intelligence.anomalies.length}</strong>
+              <small>Duplicados posibles y gastos anormales</small>
+            </article>
+          </div>
+
+          <div className="intelligence-detail-grid">
+            <div>
+              <h3>Qué conviene revisar</h3>
+              <ul className="analysis-list">
+                {intelligence.recommendations.slice(0, 4).map((recommendation, index) => (
+                  <li key={`${recommendation.type}-${index}`} data-priority={recommendation.priority}>
+                    <strong>{recommendation.title}</strong>
+                    <span>{recommendation.message}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+            <div>
+              <h3>Próximos compromisos</h3>
+              {intelligence.upcoming_payments.length ? (
+                <ul className="analysis-list compact">
+                  {intelligence.upcoming_payments.slice(0, 4).map((payment, index) => (
+                    <li key={`${payment.source}-${payment.date}-${index}`}>
+                      <div><strong>{payment.name}</strong><span>{formatDate(payment.date)} · {payment.category}</span></div>
+                      <b>{formatMoney(payment.amount)}</b>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p className="inline-empty">No hay pagos conocidos para los próximos 30 días.</p>}
+            </div>
+          </div>
+
+          <footer>
+            <span><TablerIcon name="shield-check" /> {intelligence.method.notice ?? "Cálculo auditable del backend."}</span>
+            <nav aria-label="Abrir módulos relacionados">
+              <Link to="/accounts">Cuentas</Link>
+              <Link to="/budget/monthly">Presupuesto</Link>
+              <Link to="/debts">Deudas</Link>
+              <Link to="/savings">Metas</Link>
+            </nav>
+          </footer>
+        </section>
+      ) : null}
 
       <section className="dashboard-grid">
         <article className="dashboard-panel">
@@ -183,8 +258,38 @@ function Home() {
               <span>de {formatMoney(dashboard.saving_goals.target_amount)}</span>
             </div>
             <div className="progress-track">
-              <span style={{ width: `${Math.min(100, dashboard.saving_goals.progress_percent)}%` }} />
+              <span style={{ width: `${dashboard.saving_goals.progress_percent}%` }} />
             </div>
+          </div>
+        </article>
+
+        <article className="dashboard-panel" id="health">
+          <header>
+            <div>
+              <p className="eyebrow">Indicadores verificables</p>
+              <h2>Salud de tus deudas</h2>
+            </div>
+            <Link to="/debts#health">Ver deudas</Link>
+          </header>
+          <div className="metric-list">
+            <div><span>Pagos puntuales</span><strong>{dashboard.debt_health?.on_time_payments ?? 0}</strong></div>
+            <div><span>Carga / ingreso</span><strong>{dashboard.debt_health?.debt_burden_percent ?? 0}%</strong></div>
+            <div><span>Cobertura</span><strong>{dashboard.debt_health?.coverage_months ?? 0} meses</strong></div>
+          </div>
+        </article>
+
+        <article className="dashboard-panel">
+          <header>
+            <div>
+              <p className="eyebrow">Agente financiero</p>
+              <h2>Pendientes de revisión</h2>
+            </div>
+            <Link to="/movement-reviews">Revisar movimientos</Link>
+          </header>
+          <div className="metric-list">
+            <div><span>Candidatos</span><strong>{dashboard.agent_review?.pending_candidates ?? 0}</strong></div>
+            <div><span>Sin categoría</span><strong>{dashboard.agent_review?.uncategorized_movements ?? 0}</strong></div>
+            <div><span>Cuentas sin asociar</span><strong>{dashboard.agent_review?.unmapped_accounts ?? 0}</strong></div>
           </div>
         </article>
 

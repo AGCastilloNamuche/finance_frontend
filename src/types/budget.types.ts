@@ -47,6 +47,8 @@ export type BudgetSummary = {
 export type BudgetMovement = {
   id: string;
   source: "budget_movement" | "debt_payment";
+  transaction_id?: string | null;
+  match_source?: string | null;
   kind: string;
   amount: MoneyValue;
   date: string;
@@ -140,8 +142,11 @@ export type BudgetDebtAdvice = {
   strategy: DebtPaymentStrategy;
   available_real: MoneyValue;
   minimum_reserve: MoneyValue;
-  pending_regular_payment?: MoneyValue;
+  pending_outflow?: MoneyValue;
   capacity: MoneyValue;
+  data_complete?: boolean;
+  pending_reviews?: number;
+  blocked_reason?: string | null;
   recommendation: null | {
     debt_id: string;
     debt_name: string;
@@ -174,6 +179,25 @@ export type ExtraPaymentCapacity = {
   can_pay_extra: boolean;
 };
 
+export type BudgetCompactSummary = {
+  income: {
+    planned: MoneyValue;
+    received: MoneyValue;
+    pending: MoneyValue;
+    excess: MoneyValue;
+  };
+  outflow: {
+    planned: MoneyValue;
+    paid: MoneyValue;
+    pending: MoneyValue;
+  };
+  available_real: MoneyValue;
+  projected_end_balance: MoneyValue;
+  base_currency?: string;
+  balances_by_currency?: Record<string, MoneyValue>;
+  has_unconverted_currencies?: boolean;
+};
+
 export type MonthlyBudget = {
   id: string;
   year: number;
@@ -201,6 +225,7 @@ export type MonthlyBudget = {
     is_applied: boolean;
   }>;
   cash_flow_summary: {
+    compact?: BudgetCompactSummary;
     sections: Array<
       BudgetAmountSummary & {
         id: string;
@@ -226,6 +251,7 @@ export type MonthlyBudget = {
     >;
     net_income: BudgetAmountSummary;
   };
+  compact_summary?: BudgetCompactSummary;
 };
 
 export type MonthlyBudgetResponse = {

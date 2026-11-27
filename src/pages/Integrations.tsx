@@ -9,7 +9,7 @@ import {
   IconUser,
 } from "@tabler/icons-react";
 import { type FormEvent, useCallback, useEffect, useState } from "react";
-import { useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
 import AuthInput from "../components/AuthInput";
 import IntegrationBanksCard from "../components/IntegrationBanksCard";
@@ -29,6 +29,7 @@ import {
 import {
   disconnectMailbox,
   disconnectTelegram,
+  getCardAccountAssociation,
   getCandidates,
   getFinancialInstitutions,
   getMailboxConnections,
@@ -37,9 +38,12 @@ import {
   isUsableMailboxConnection,
   MAX_MAILBOX_CONNECTIONS,
   saveBankSelection,
-  setAutomaticMode,
+  setAutomationMode,
+  updateOnboardingProfile,
+  updateCardAccountAssociation,
   startMailboxAuthorization,
   type FinancialInstitution,
+  type CardAccountAssociationReview,
   type FinancialEventCandidate,
   type ManualBank,
   type MailboxConnection,
@@ -117,6 +121,7 @@ const getBankSelectionSignature = (
   });
 
 export default function Integrations() {
+  const navigate = useNavigate();
   const { show } = useToast();
   const [searchParams, setSearchParams] = useSearchParams();
   const [profile, setProfile] = useState<OnboardingProfile | null>(null);
@@ -135,6 +140,12 @@ export default function Integrations() {
     useState<ProfileForm>(emptyProfileForm);
   const [profileTouched, setProfileTouched] = useState(untouchedProfileFields);
   const [error, setError] = useState("");
+  const [cardAccountReview, setCardAccountReview] =
+    useState<CardAccountAssociationReview>({ available: false });
+  const [cardAccountChoice, setCardAccountChoice] =
+    useState<"yes" | "partial" | "no" | null>(null);
+  const [linkedAccountReferences, setLinkedAccountReferences] = useState<string[]>([]);
+  const [associationEditing, setAssociationEditing] = useState(false);
 
   const load = useCallback(async () => {
     setError("");
@@ -146,6 +157,7 @@ export default function Integrations() {
         candidateData,
         userData,
         bankData,
+        associationData,
       ] =
         await Promise.all([
           getOnboardingProfile(),
@@ -154,12 +166,21 @@ export default function Integrations() {
           getCandidates(),
           getUserProfile(),
           getFinancialInstitutions(),
+          getCardAccountAssociation(),
         ]);
       setProfile(profileData);
       setMailboxes(mailboxData);
       setTelegram(telegramData);
       setCandidates(candidateData);
       setBanks(bankData);
+      setCardAccountReview(associationData);
+      setCardAccountChoice(
+        associationData.status && associationData.status !== "pending"
+          ? associationData.status
+          : null,
+      );
+      setLinkedAccountReferences(associationData.linked_account_references || []);
+      setAssociationEditing(false);
       const bankSelection = getBankSelection(profileData);
       setSelectedBankIds(bankSelection.institutionIds);
       setManualBanks(bankSelection.manualBanks);
@@ -183,10 +204,81 @@ export default function Integrations() {
     }
   }, []);
 
+  const saveCardAccountAssociation = async (
+    answer: "yes" | "partial" | "no",
+  ) => {
+    if (answer === "partial") {
+      const total = cardAccountReview.account_references?.length || 0;
+      if (!linkedAccountReferences.length || linkedAccountReferences.length >= total) {
+        show({
+          title: "Selección incompleta",
+          message: "Para responder parcialmente, selecciona al menos una cuenta, pero no todas.",
+          type: "error",
+        });
+        return;
+      }
+    }
+    setBusy(true);
+    try {
+      const updated = await updateCardAccountAssociation(
+        answer,
+        answer === "partial" ? linkedAccountReferences : [],
+      );
+      setCardAccountReview(updated);
+      setCardAccountChoice(answer);
+      setLinkedAccountReferences(updated.linked_account_references || []);
+      setAssociationEditing(false);
+      setProfile(await getOnboardingProfile());
+      show({
+        title: "Asociación guardada",
+        message: "Usaremos esta confirmación para interpretar correctamente las referencias del banco.",
+        type: "success",
+      });
+    } catch (requestError) {
+      show({
+        title: "No pudimos guardar la respuesta",
+        message: getApiErrorMessage(requestError, "Inténtalo nuevamente."),
+        type: "error",
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   useEffect(() => {
     const timeout = window.setTimeout(() => void load(), 0);
     return () => window.clearTimeout(timeout);
   }, [load]);
+
+  useEffect(() => {
+    const backgroundWorkActive =
+      profile?.income_reference_status === "pending" ||
+      profile?.initial_today_sync_status === "queued" ||
+      profile?.initial_today_sync_status === "running" ||
+      (cardAccountReview.status === "pending" && !associationEditing);
+    if (!backgroundWorkActive) return;
+    const interval = window.setInterval(() => {
+      void Promise.all([
+        getOnboardingProfile(),
+        getCardAccountAssociation(),
+      ])
+        .then(([nextProfile, nextAssociation]) => {
+          setProfile(nextProfile);
+          setCardAccountReview(nextAssociation);
+          if (nextAssociation.status && nextAssociation.status !== "pending") {
+            setCardAccountChoice(nextAssociation.status);
+            setLinkedAccountReferences(nextAssociation.linked_account_references || []);
+          }
+        })
+        .catch(() => undefined);
+    }, 4000);
+    return () => window.clearInterval(interval);
+  }, [
+    associationEditing,
+    cardAccountReview.status,
+    profile?.income_reference_status,
+    profile?.initial_today_sync_status,
+  ]);
 
   useEffect(() => {
     const mailboxStatus =
@@ -218,6 +310,8 @@ export default function Integrations() {
           "La sesión de Google venció. Inicia una conexión nueva.",
         gmail_not_configured:
           "La integración real de Gmail aún no está configurada en el servidor.",
+        gmail_connection_unavailable:
+          "Google tardó demasiado en responder. Tu configuración está segura; vuelve a conectar el buzón en unos segundos.",
         outlook_not_configured:
           "La integración de Outlook aún no está configurada en el servidor.",
         mailbox_limit_reached:
@@ -297,18 +391,20 @@ export default function Integrations() {
     }
   };
 
-  const updateAutomaticMode = async (enabled: boolean) => {
-    if (!profile || profile.auto_mode_enabled === enabled) return;
+  const updateAutomaticMode = async (mode: OnboardingProfile["automation_mode"]) => {
+    if (!profile || profile.automation_mode === mode) return;
     setBusy(true);
     setError("");
     try {
-      const next = await setAutomaticMode(enabled);
+      const next = await setAutomationMode(mode);
       setProfile(next);
       show({
-        title: enabled ? "Modo automático activado" : "Modo manual activado",
-        message: enabled
-          ? "Tus movimientos confiables se registrarán en el cierre diario de las 10:00 p. m."
-          : "El agente volverá a pedir tu confirmación antes de guardar.",
+        title: mode === "manual" ? "Modo manual activado" : "Automatización actualizada",
+        message: mode === "safe_immediate"
+          ? "Los movimientos que superen todas las validaciones se registrarán al detectarse."
+          : mode === "daily_batch"
+            ? "Los movimientos confiables se registrarán en el cierre diario."
+            : "El agente pedirá tu confirmación antes de guardar.",
         type: "success",
       });
     } catch (requestError) {
@@ -318,6 +414,26 @@ export default function Integrations() {
           "No pudimos cambiar el modo automático.",
         ),
       );
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resolveIncomeReference = async (
+    last4: string,
+    referenceKind: "account" | "card" | "wallet",
+  ) => {
+    setBusy(true);
+    setError("");
+    try {
+      const next = await updateOnboardingProfile({
+        income_account_last4: last4,
+        income_reference_kind: referenceKind,
+      });
+      setProfile(next);
+      show({ title: "Cuenta sueldo asociada", message: `Guardamos únicamente la referencia •${last4}.`, type: "success" });
+    } catch (requestError) {
+      setError(getApiErrorMessage(requestError, "No pudimos asociar esta referencia."));
     } finally {
       setBusy(false);
     }
@@ -442,172 +558,6 @@ export default function Integrations() {
     savedBankSelection;
 
   return (
-    //   <section className="settings-main-grid">
-    //     <div className="settings-column">
-    //       <article className="settings-card">
-    //         <header className="settings-card-heading">
-    //           <div>
-    //             <span className="settings-heading-icon"><IconUser size={19} /></span>
-    //             <div><small>CUENTA</small><h2>Perfil</h2><p>Datos de tu cuenta Rédito</p></div>
-    //           </div>
-    //           <span className="settings-tag"><IconCheck size={13} /> Verificado</span>
-    //         </header>
-    //         <div className="settings-profile-grid">
-    //           <label>
-    //             <span>Nombre completo</span>
-    //             <span className="settings-readonly-field"><IconUser size={16} />{fullName}</span>
-    //           </label>
-    //           <label>
-    //             <span>Correo de acceso</span>
-    //             <span className="settings-readonly-field"><IconAt size={16} />{user?.email || profile?.notification_email || "Sin correo"}</span>
-    //           </label>
-    //           <label>
-    //             <span>Teléfono</span>
-    //             <span className="settings-readonly-field"><IconPhone size={16} />{user?.phone || "Sin registrar"}</span>
-    //           </label>
-    //           <label>
-    //             <span>Presupuesto base</span>
-    //             <span className="settings-readonly-field"><IconCoins size={16} />{formatCurrency(profile?.gross_amount)}</span>
-    //           </label>
-    //         </div>
-    //       </article>
-
-    //       <article className="settings-card">
-    //         <header className="settings-card-heading">
-    //           <div>
-    //             <span className="settings-heading-icon"><IconBrandGmail size={19} /></span>
-    //             <div><small>INTEGRACIONES</small><h2>Sincronización de correo</h2><p>Lectura segura de movimientos bancarios</p></div>
-    //           </div>
-    //           <span className={`settings-tag${gmailReady ? " is-success" : " is-muted"}`}>{gmailReady ? "Conectado" : "Pendiente"}</span>
-    //         </header>
-    //         <div className="settings-connection-row">
-    //           <div className="settings-connection-copy">
-    //             <strong>{gmailReady ? gmail?.email : "Gmail no vinculado"}</strong>
-    //             <span><IconClock size={14} />{gmailReady ? `Última sincronización: ${lastSync}` : "No se están leyendo correos nuevos"}</span>
-    //           </div>
-    //           {gmailReady ? (
-    //             <button className="settings-text-action danger" disabled={busy} onClick={removeGmail} type="button">Desconectar</button>
-    //           ) : (
-    //             <button className="settings-text-action" disabled={busy} onClick={connectGmail} type="button">{gmail?.status === "reconnect_required" ? "Reconectar" : "Conectar Gmail"}</button>
-    //           )}
-    //         </div>
-    //         <div className="settings-privacy-note">
-    //           <IconShieldCheck size={17} />
-    //           <p><strong>Solo datos financieros.</strong> Rédito limita el procesamiento a remitentes bancarios seleccionados y no conserva el cuerpo del correo.</p>
-    //         </div>
-    //       </article>
-
-    //       <article className="settings-card settings-banks-card">
-    //         <header className="settings-card-heading">
-    //           <div>
-    //             <span className="settings-heading-icon"><IconBuildingBank size={19} /></span>
-    //             <div><small>REMITENTES PERMITIDOS</small><h2>Tus bancos</h2><p>{configuredBanks} {configuredBanks === 1 ? "institución configurada" : "instituciones configuradas"}</p></div>
-    //           </div>
-    //           <span className="settings-tag">{configuredBanks} activos</span>
-    //         </header>
-    //         <BankMultiSelect banks={banks} selectedIds={selectedIds} manualBanks={manualBanks} onSelectedIdsChange={setSelectedIds} onManualBanksChange={setManualBanks} />
-    //         <button className="primary-action settings-save-action" disabled={busy || (!selectedIds.length && !manualBanks.length)} onClick={saveBanks} type="button">
-    //           Guardar bancos
-    //         </button>
-    //       </article>
-    //     </div>
-
-    //     <div className="settings-column">
-    //       <article className="settings-card settings-automation-card">
-    //         <header className="settings-card-heading">
-    //           <div>
-    //             <span className="settings-heading-icon"><IconRobot size={19} /></span>
-    //             <div><small>COMPORTAMIENTO DEL AGENTE</small><h2>Registro de gastos</h2><p>Elige cómo debe actuar tu agente</p></div>
-    //           </div>
-    //           <span className={`settings-tag${profile?.auto_mode_enabled ? " is-success" : ""}`}>{profile?.auto_mode_enabled ? "Automático" : "Manual"}</span>
-    //         </header>
-
-    //         <div className="settings-mode-options">
-    //           <button
-    //             aria-pressed={Boolean(profile?.auto_mode_enabled)}
-    //             className={profile?.auto_mode_enabled ? "is-selected" : ""}
-    //             disabled={busy}
-    //             onClick={() => void updateAutomaticMode(true)}
-    //             type="button"
-    //           >
-    //             <span className="settings-mode-icon"><IconBolt size={19} /></span>
-    //             <span><strong>Registro automático</strong><small>Guarda movimientos confiables y te envía un resumen.</small></span>
-    //             <span className="settings-mode-check"><IconCheck size={14} /></span>
-    //           </button>
-    //           <button
-    //             aria-pressed={!profile?.auto_mode_enabled}
-    //             className={!profile?.auto_mode_enabled ? "is-selected" : ""}
-    //             disabled={busy}
-    //             onClick={() => void updateAutomaticMode(false)}
-    //             type="button"
-    //           >
-    //             <span className="settings-mode-icon"><IconShieldCheck size={19} /></span>
-    //             <span><strong>Confirmación previa</strong><small>Espera tu aprobación por Telegram antes de registrar.</small></span>
-    //             <span className="settings-mode-check"><IconCheck size={14} /></span>
-    //           </button>
-    //         </div>
-
-    //         <div className="settings-summary-row">
-    //           <span><IconClock size={17} /></span>
-    //           <div><strong>Resumen diario</strong><small>{profile?.daily_summary_time?.slice(0, 5) || "21:00"} · zona horaria {profile?.timezone || "America/Lima"}</small></div>
-    //           <span className="settings-static-switch is-on" aria-label="Resumen diario activo"><span /></span>
-    //         </div>
-    //         <div className="settings-future-channel"><IconBrandWhatsapp size={15} /> WhatsApp permanecerá disponible como integración futura.</div>
-    //       </article>
-
-    //       <article className="settings-card" id="pending">
-    //         <header className="settings-card-heading">
-    //           <div>
-    //             <span className="settings-heading-icon"><IconFileSpreadsheet size={19} /></span>
-    //             <div><small>BANDEJA DEL AGENTE</small><h2>Movimientos recientes</h2><p>{pending} pendientes · {confirmed} confirmados</p></div>
-    //           </div>
-    //           <a className="settings-card-link" href="#pending">{candidates.length ? `${candidates.length} detectados` : "Ver todos"}</a>
-    //         </header>
-    //         {candidates.length ? (
-    //           <div className="settings-candidate-list">
-    //             {candidates.slice(0, 5).map((candidate) => (
-    //               <a className="settings-candidate-row" href={`/movement-review/${candidate.id}`} key={candidate.id}>
-    //                 <span className={`candidate-kind ${candidate.direction}`}>{candidate.kind.slice(0, 1).toUpperCase()}</span>
-    //                 <div>
-    //                   <strong>{candidate.institution_name || "Banco manual"} · {candidate.description}</strong>
-    //                   <small>{formatDateTime(candidate.occurred_at)} · {candidate.status.replace("_", " ")}</small>
-    //                 </div>
-    //                 <b>{candidate.direction === "incoming" ? "+" : "−"} S/ {candidate.amount}</b>
-    //                 <IconChevronRight size={16} />
-    //               </a>
-    //             ))}
-    //           </div>
-    //         ) : (
-    //           <div className="settings-empty-state"><IconFileSpreadsheet size={22} /><span><strong>Sin movimientos detectados</strong><small>Los nuevos eventos bancarios aparecerán aquí.</small></span></div>
-    //         )}
-    //       </article>
-
-    //       <article className="settings-card settings-upcoming-card">
-    //         <header className="settings-card-heading">
-    //           <div>
-    //             <span className="settings-heading-icon"><IconCloudUpload size={19} /></span>
-    //             <div><small>MIGRACIÓN</small><h2>Importar gastos</h2><p>Carga movimientos desde una hoja de cálculo</p></div>
-    //           </div>
-    //           <span className="settings-tag is-muted">Próximamente</span>
-    //         </header>
-    //         <div className="settings-upload-preview">
-    //           <IconCloudUpload size={24} />
-    //           <span><strong>CSV o Excel</strong><small>La importación masiva estará disponible en una próxima versión.</small></span>
-    //         </div>
-    //       </article>
-
-    //       <article className="settings-memory-card">
-    //         <span><IconBrain size={22} /></span>
-    //         <div>
-    //           <small>MEMORIA DEL AGENTE</small>
-    //           <h2>Aprende de tus correcciones</h2>
-    //           <p>Las asociaciones confirmadas ayudan a clasificar mejor los próximos movimientos sin guardar el contenido de tus correos.</p>
-    //         </div>
-    //         <span className="settings-memory-count">{confirmed}</span>
-    //       </article>
-    //     </div>
-    //   </section>
-    // </div>
     <div>
       {/* HERO */}
       <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-end mb-6">
@@ -642,22 +592,22 @@ export default function Integrations() {
 
       {/* STATUS CARDS */}
       <div className="mb-6 grid gap-4 md:grid-cols-3">
-        <article className="card-hover rounded-3xl  bg-white dark:bg-[#1e1e22] p-4 shadow-card">
+        <article className="card-hover rounded-3xl p-4  bg-white  border border-gray-100  dark:border-[#3b3b42] dark:bg-[#29292e]">
           <div className="flex items-center gap-4">
             <div className="grid h-12 w-12 bg-[#ffefe2] text-[#ff9f42] dark:bg-[#51444a] place-items-center rounded-2xl shadow-sm shrink-0">
               <IconBrandMailgun size={23} />
             </div>
             <div className="min-w-0 flex-1">
-              <p className="text-sm font-[400]! ">Total de correo</p>
-              <p className="truncate text-sm font-bold ">1</p>
+              <p className="text-sm font-[400]! ">Correos configurados</p>
+              <p className="truncate text-sm font-bold ">{connectedMailboxes.length} de {mailboxes.length}</p>
               <p className="mt-1 truncate text-[11px] font-[300]! ">
-                Sincronizados
+                Con permiso de lectura activo
               </p>
             </div>
           </div>
         </article>
 
-        <article className="card-hover rounded-3xl bg-white dark:bg-[#1e1e22] p-4 shadow-card">
+        <article className="card-hover rounded-3xl p-4 shadow-card bg-white  border border-gray-100  dark:border-[#3b3b42] dark:bg-[#29292e]">
           <div className="flex items-center gap-4">
             <div className="grid h-12 w-12 shrink-0 place-items-center rounded-2xl bg-[#e0f4f7] dark:bg-[#31485f] shadow-sm text-sky-500">
               <IconBrandTelegram />
@@ -690,7 +640,7 @@ export default function Integrations() {
           </div>
         </article>
 
-        <article className="card-hover rounded-3xl  bg-white dark:bg-[#1e1e22] p-4 shadow-card">
+        <article className="card-hover rounded-3xl p-4 bg-white  border border-gray-100  dark:border-[#3b3b42] dark:bg-[#29292e] shadow-card">
           <div className="flex items-center gap-4">
             <div className="grid h-12 w-12 shrink-0 shadow-sm place-items-center rounded-2xl bg-[#ebebed] dark:bg-[#3c4054] text-[#808390]">
               <IconMailExclamation size={23} />
@@ -704,25 +654,20 @@ export default function Integrations() {
                 Créditos y eventos ambiguos requieren revisión.
               </p>
             </div>
-            <button className="rounded-full cursor-pointer bg-[#e0f4f7] text-[#06bad1] hover:bg-[#b8e6ee] dark:bg-[#31485f] dark:hover:bg-[#30647a] bg-redito-50 px-3 py-2 text-xs font-bold! text-redito-600 hover:bg-redito-100">
+            <button
+              className="rounded-full cursor-pointer bg-[#e0f4f7] text-[#06bad1] hover:bg-[#b8e6ee] dark:bg-[#31485f] dark:hover:bg-[#30647a] bg-redito-50 px-3 py-2 text-xs font-bold! text-redito-600 hover:bg-redito-100"
+              onClick={() => navigate("/movement-reviews")}
+              type="button"
+            >
               Revisar
             </button>
           </div>
         </article>
+      </div>
 
-        {/* <article className="settings-status-card">
-           <span className={`settings-status-icon gmail${gmailReady ? " is-connected" : ""}`}><IconBrandGmail size={23} /></span>
-           <div>
-             <small>Gmail bancario</small>
-             <strong>{gmailReady ? gmail?.email : gmail?.status === "reconnect_required" ? "Requiere reconexión" : "Sin conexión"}</strong>
-             <p>{gmailReady ? `${gmail?.sync_mode === "push" ? "Push activo" : "Revisión cada 15 min"} · ${lastSync}` : "Conecta el buzón para detectar movimientos"}</p>
-           </div>
-           {gmailReady ? (
-             <button className="settings-status-action" disabled={busy} onClick={removeGmail} type="button">Desconectar</button>
-           ) : (
-             <button className="settings-status-action is-primary" disabled={busy} onClick={connectGmail} type="button">{gmail?.status === "reconnect_required" ? "Reconectar" : "Conectar"}</button>
-           )}
-       </article> */}
+      <div className="mb-6 flex items-start gap-3 rounded-2xl border border-sky-100 bg-sky-50 px-4 py-3 text-sm text-sky-900 dark:border-sky-400/20 dark:bg-sky-400/10 dark:text-sky-100">
+        <IconShieldCheck className="mt-0.5 shrink-0" size={20} />
+        <div><strong>Qué lee Rédito</strong><p className="mt-1 text-xs leading-5 opacity-80">Solo usa correos bancarios compatibles para detectar movimientos y documentos. No envía correos, no muestra contraseñas y siempre deja las lecturas dudosas para tu confirmación.</p></div>
       </div>
 
       {error && (
@@ -740,7 +685,7 @@ export default function Integrations() {
           {/* PERFIL  */}
           <article
             id="perfil"
-            className="rounded-4xl bg-white dark:bg-[#1e1e22] p-5 shadow-card sm:p-6"
+            className="rounded-4xl bg-white  border border-gray-100  dark:border-[#3b3b42] dark:bg-[#29292e] p-5 shadow-card sm:p-6"
           >
             <div className="mb-6 flex items-start justify-between gap-4">
               <div className="flex items-center gap-4">
@@ -768,6 +713,7 @@ export default function Integrations() {
             >
               <div className="grid gap-4 sm:grid-cols-2">
                 <AuthInput
+                  className="bg-transparent!"
                   compact
                   id="profile-first-name"
                   name="first_name"
@@ -785,6 +731,7 @@ export default function Integrations() {
 
                 <AuthInput
                   compact
+                  className="bg-transparent!"
                   id="profile-last-name"
                   name="last_name"
                   label="Apellido"
@@ -801,6 +748,7 @@ export default function Integrations() {
 
                 <AuthInput
                   compact
+                  className="bg-transparent!"
                   id="profile-email"
                   name="email"
                   label="Correo electrónico"
@@ -818,6 +766,7 @@ export default function Integrations() {
 
                 <AuthInput
                   compact
+                  className="bg-transparent!"
                   id="profile-phone"
                   name="phone"
                   label="Teléfono"
@@ -837,6 +786,7 @@ export default function Integrations() {
                 <div className="sm:col-span-2">
                   <AuthInput
                     compact
+                    className="bg-transparent!"
                     id="profile-address"
                     name="address"
                     label="Dirección"
@@ -879,12 +829,13 @@ export default function Integrations() {
             saving={banksSaving}
             selectedIds={selectedBankIds}
           />
+
         </div>
 
         <div className="space-y-6">
           <article
             id="automatizacion"
-            className="rounded-4xl bg-white p-5 shadow-card dark:bg-[#1e1e22] sm:p-6"
+            className="rounded-4xl bg-white  border border-gray-100  dark:border-[#3b3b42] dark:bg-[#29292e] shadow-card sm:p-6"
           >
             <div className="mb-6 flex items-start justify-between gap-4">
               <div className="flex items-center gap-4">
@@ -903,26 +854,30 @@ export default function Integrations() {
               <span
                 className={[
                   "rounded-full px-3 py-1.5 text-xs font-bold!",
-                  profile?.auto_mode_enabled
+                  profile?.automation_mode !== "manual"
                     ? "bg-[#e2f5e8] text-[#28c76f] dark:bg-[#334a4f]"
                     : "bg-[#ebebed] text-[#696c78] dark:bg-[#3c4054] dark:text-[#c4c6cf]",
                 ].join(" ")}
               >
-                {profile?.auto_mode_enabled ? "Automático" : "Manual"}
+                {profile?.automation_mode === "safe_immediate"
+                  ? "Seguro inmediato"
+                  : profile?.automation_mode === "daily_batch"
+                    ? "Lote diario"
+                    : "Manual"}
               </span>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className="grid gap-3 lg:grid-cols-3">
               <button
-                aria-pressed={Boolean(profile?.auto_mode_enabled)}
+                aria-pressed={profile?.automation_mode === "safe_immediate"}
                 className={[
                   "flex cursor-pointer items-start gap-3 rounded-2xl border p-4 text-left transition",
-                  profile?.auto_mode_enabled
+                  profile?.automation_mode === "safe_immediate"
                     ? "border-[#28c76f] bg-[#f0fbf4] dark:bg-[#263d34]"
                     : "border-[#e5e7eb] hover:border-[#28c76f] dark:border-[#3b3b42]",
                 ].join(" ")}
                 disabled={busy || !profile}
-                onClick={() => void updateAutomaticMode(true)}
+                onClick={() => void updateAutomaticMode("safe_immediate")}
                 type="button"
               >
                 <IconBolt
@@ -930,29 +885,50 @@ export default function Integrations() {
                   size={19}
                 />
                 <span>
-                  <strong className="block text-sm">Automático</strong>
+                  <strong className="block text-sm">Seguro inmediato</strong>
                   <small className="mt-1 block text-xs leading-5 opacity-70">
-                    Registra una sola vez las transacciones confiables del día.
+                    Registra al instante solo si supera todas las validaciones.
                   </small>
                 </span>
               </button>
 
               <button
-                aria-pressed={Boolean(profile && !profile.auto_mode_enabled)}
+                aria-pressed={profile?.automation_mode === "daily_batch"}
                 className={[
                   "flex cursor-pointer items-start gap-3 rounded-2xl border p-4 text-left transition",
-                  profile && !profile.auto_mode_enabled
+                  profile?.automation_mode === "daily_batch"
                     ? "border-[#7367f0] bg-[#f4f3ff] dark:bg-[#302f4b]"
                     : "border-[#e5e7eb] hover:border-[#7367f0] dark:border-[#3b3b42]",
                 ].join(" ")}
                 disabled={busy || !profile}
-                onClick={() => void updateAutomaticMode(false)}
+                onClick={() => void updateAutomaticMode("daily_batch")}
                 type="button"
               >
                 <IconShieldCheck
                   className="mt-0.5 shrink-0 text-[#7367f0]"
                   size={19}
                 />
+                <span>
+                  <strong className="block text-sm">Lote diario</strong>
+                  <small className="mt-1 block text-xs leading-5 opacity-70">
+                    Registra los confiables juntos en el cierre diario.
+                  </small>
+                </span>
+              </button>
+
+              <button
+                aria-pressed={profile?.automation_mode === "manual"}
+                className={[
+                  "flex cursor-pointer items-start gap-3 rounded-2xl border p-4 text-left transition",
+                  profile?.automation_mode === "manual"
+                    ? "border-[#7367f0] bg-[#f4f3ff] dark:bg-[#302f4b]"
+                    : "border-[#e5e7eb] hover:border-[#7367f0] dark:border-[#3b3b42]",
+                ].join(" ")}
+                disabled={busy || !profile}
+                onClick={() => void updateAutomaticMode("manual")}
+                type="button"
+              >
+                <IconShieldCheck className="mt-0.5 shrink-0 text-[#7367f0]" size={19} />
                 <span>
                   <strong className="block text-sm">Manual</strong>
                   <small className="mt-1 block text-xs leading-5 opacity-70">
@@ -962,7 +938,7 @@ export default function Integrations() {
               </button>
             </div>
 
-            <div className="mt-5 flex items-center gap-3 rounded-2xl bg-[#f7f7f9] px-4 py-3 dark:bg-[#29292e]">
+            <div className="mt-5 flex items-center gap-3 rounded-2xl bg-[#f7f7f9] px-4 py-3 dark:bg-[#2f2f33]">
               <IconClock className="shrink-0 text-[#7367f0]" size={20} />
               <div>
                 <strong className="block text-sm">Resumen diario</strong>
@@ -981,6 +957,150 @@ export default function Integrations() {
             onConnect={(provider) => void connectMailbox(provider)}
             onDisconnect={(connection) => void removeMailbox(connection)}
           />
+
+            {profile && (
+            <article className="rounded-4xl bg-white  border border-gray-100  dark:border-[#3b3b42] dark:bg-[#29292e] p-5 shadow-card  sm:p-6">
+              <h2 className="text-xl font-[400]! text-redito-navy">Cuenta o tarjeta sueldo</h2>
+              {profile.initial_today_sync_status !== "not_started" && (
+                <p className="mt-2 text-sm opacity-75">
+                  {profile.initial_today_sync_status === "queued" && "Sincronización inicial de los movimientos de hoy en cola…"}
+                  {profile.initial_today_sync_status === "running" && "Sincronizando por única vez los movimientos de hoy…"}
+                  {profile.initial_today_sync_status === "completed" && `Sincronización inicial completada: ${profile.initial_today_sync_summary.candidates ?? 0} movimiento(s) detectado(s).`}
+                  {profile.initial_today_sync_status === "failed" && "La sincronización inicial no pudo completarse. Puedes revisar tus movimientos desde Telegram."}
+                </p>
+              )}
+              <p className="mt-2 text-sm opacity-75">
+                {profile.income_reference_status === "pending" && "Buscando una referencia inequívoca en los correos del banco seleccionado…"}
+                {profile.income_reference_status === "resolved" && `Detectada automáticamente: •${profile.income_account_last4}`}
+                {profile.income_reference_status === "provided" && `Ingresada manualmente: •${profile.income_account_last4}`}
+                {profile.income_reference_status === "not_found" && "No encontramos una referencia segura. Puedes ingresarla más adelante."}
+                {profile.income_reference_status === "needs_review" && "Encontramos varias referencias equivalentes. Elige la correcta; no seleccionaremos una al azar."}
+              </p>
+              {profile.income_reference_status === "needs_review" && (
+                <div className="mt-4 flex flex-wrap gap-2">
+                  {profile.income_reference_candidates.map((item) => (
+                    <button
+                      className="secondary-action"
+                      disabled={busy}
+                      key={`${item.reference_kind}-${item.last4}`}
+                      onClick={() => void resolveIncomeReference(
+                        item.last4,
+                        item.reference_kind === "unknown" ? "account" : item.reference_kind,
+                      )}
+                      type="button"
+                    >
+                      {item.reference_kind === "wallet" ? "Billetera" : item.reference_kind === "card" ? "Tarjeta de débito" : "Cuenta"} •{item.last4}
+                    </button>
+                  ))}
+                </div>
+              )}
+              {cardAccountReview.available && (
+                <div className="mt-5 rounded-2xl border border-[#dedbea] bg-[#faf9ff] p-4 dark:border-[#474552] dark:bg-[#302f36]">
+                  {cardAccountReview.status !== "pending" && !associationEditing ? (
+                    <div>
+                      <h3 className="text-base font-semibold text-redito-navy">
+                        Asociación confirmada
+                      </h3>
+                      <p className="mt-2 text-sm leading-6 opacity-80">
+                        {cardAccountReview.status === "no"
+                          ? `La tarjeta •${cardAccountReview.card_last4} no está vinculada a las cuentas verificadas de ${cardAccountReview.institution_name}.`
+                          : `La tarjeta •${cardAccountReview.card_last4} está vinculada a ${(cardAccountReview.linked_account_references || []).map((value) => `Cuenta •${value}`).join(", ")} en ${cardAccountReview.institution_name}.`}
+                      </p>
+                      <p className="mt-2 text-xs opacity-65">
+                        Confirmado {cardAccountReview.response_source === "telegram" ? "por Telegram" : "en Integraciones"} · {formatDateTime(cardAccountReview.responded_at)}
+                      </p>
+                      <button
+                        className="mt-3 rounded-lg border border-[#7367f0]/40 px-3 py-2 text-xs font-semibold text-[#7367f0] transition hover:bg-[#7367f0]/10"
+                        onClick={() => setAssociationEditing(true)}
+                        type="button"
+                      >
+                        Cambiar respuesta
+                      </button>
+                    </div>
+                  ) : (
+                    <div>
+                      <h3 className="text-base font-semibold text-redito-navy">
+                        Confirma la relación entre tarjeta y cuentas
+                      </h3>
+                      <p className="mt-2 text-sm leading-6 opacity-80">
+                        Encontramos {(cardAccountReview.account_references || []).map((value) => `Cuenta •${value}`).join(", ")} verificadas en {cardAccountReview.institution_name}. ¿Pertenecen o están asociadas a tu tarjeta •{cardAccountReview.card_last4}?
+                      </p>
+                      <div className="mt-4 grid max-w-md grid-cols-3 gap-2">
+                        {(["yes", "partial", "no"] as const).map((answer) => {
+                          const selected = cardAccountChoice === answer;
+                          const partialUnavailable = answer === "partial" && (cardAccountReview.account_references || []).length < 2;
+                          return (
+                            <button
+                              aria-pressed={selected}
+                              className={[
+                                "h-11 rounded-xl border px-3 text-sm font-semibold transition",
+                                selected
+                                  ? "border-[#15c7bd] bg-[#15c7bd] text-white shadow-sm"
+                                  : "border-[#d4d1df] bg-white/70 hover:border-[#7367f0] dark:border-[#53515d] dark:bg-[#242428]",
+                              ].join(" ")}
+                              disabled={busy || partialUnavailable}
+                              key={answer}
+                              onClick={() => {
+                                setAssociationEditing(true);
+                                setCardAccountChoice(answer);
+                                if (answer === "partial") {
+                                  setLinkedAccountReferences(cardAccountReview.linked_account_references || []);
+                                } else {
+                                  void saveCardAccountAssociation(answer);
+                                }
+                              }}
+                              type="button"
+                            >
+                              {answer === "yes" ? "Sí" : answer === "partial" ? "Parcialmente" : "No"}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {cardAccountChoice === "partial" && (
+                        <div className="mt-4">
+                          <p className="text-sm font-medium">Selecciona las cuentas que sí pertenecen:</p>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {(cardAccountReview.account_references || []).map((value) => {
+                              const selected = linkedAccountReferences.includes(value);
+                              return (
+                                <button
+                                  aria-pressed={selected}
+                                  className={[
+                                    "h-10 rounded-xl border px-4 text-sm font-semibold transition",
+                                    selected
+                                      ? "border-[#15c7bd] bg-[#15c7bd]/15 text-[#0e8f88]"
+                                      : "border-[#d4d1df] dark:border-[#53515d]",
+                                  ].join(" ")}
+                                  disabled={busy}
+                                  key={value}
+                                  onClick={() => setLinkedAccountReferences((current) =>
+                                    selected
+                                      ? current.filter((item) => item !== value)
+                                      : [...current, value],
+                                  )}
+                                  type="button"
+                                >
+                                  {selected ? "✓ " : ""}Cuenta •{value}
+                                </button>
+                              );
+                            })}
+                          </div>
+                          <button
+                            className="mt-3 h-10 rounded-xl bg-[#15c7bd] px-4 text-sm font-semibold text-white"
+                            disabled={busy}
+                            onClick={() => void saveCardAccountAssociation("partial")}
+                            type="button"
+                          >
+                            Guardar selección
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </article>
+          )}
         </div>
       </div>
     </div>

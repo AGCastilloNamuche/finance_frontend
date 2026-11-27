@@ -34,7 +34,7 @@ export default function MailboxConnectionsCard({
   return (
     <article
       id="correo"
-      className="rounded-4xl bg-white p-5 shadow-card dark:bg-[#1e1e22] sm:p-6"
+      className="rounded-4xl bg-white  border border-gray-100  dark:border-[#3b3b42] dark:bg-[#29292e] p-5 shadow-card sm:p-6"
     >
       <div className="mb-5 flex items-center justify-between gap-4">
         <div className="flex items-center gap-4">
@@ -57,7 +57,7 @@ export default function MailboxConnectionsCard({
           const connected = isUsableMailboxConnection(connection);
           return (
             <div
-              className="rounded-3xl border border-slate-200 bg-slate-50 p-4 dark:border-[#3b3b42] dark:bg-[#29292e]"
+              className="rounded-3xl border border-slate-200 bg-slate-50 p-4 dark:border-[#3b3b42] dark:bg-[#2f2f33]"
               key={connection.id}
             >
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">

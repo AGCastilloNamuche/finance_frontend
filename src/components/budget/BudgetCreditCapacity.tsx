@@ -91,8 +91,8 @@ export default function BudgetCreditCapacity({
           <strong>{formatMoney(extraPaymentCapacity?.minimum_reserve ?? debtAdvice?.minimum_reserve)}</strong>
         </article>
         <article>
-          <span>Cuotas pendientes del mes</span>
-          <strong>{formatMoney(debtAdvice?.pending_regular_payment)}</strong>
+          <span>Salidas pendientes del mes</span>
+          <strong>{formatMoney(debtAdvice?.pending_outflow)}</strong>
         </article>
         <article className="advance">
           <span>Disponible para adelantar</span>

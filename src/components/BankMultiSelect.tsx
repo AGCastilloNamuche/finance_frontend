@@ -61,7 +61,7 @@ export default function BankMultiSelect({
 
   return (
     <div className={`bank-multiselect${error ? " has-error" : ""}`} ref={rootRef}>
-      <label id="bank-selector-label">Bancos que utilizas <span aria-hidden="true">*</span></label>
+      <label id="bank-selector-label">Instituciones que utilizas <span aria-hidden="true">*</span></label>
       <button
         aria-expanded={open}
         aria-haspopup="listbox"

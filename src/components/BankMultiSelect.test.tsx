@@ -15,7 +15,7 @@ describe("BankMultiSelect", () => {
     const change = vi.fn();
     render(<BankMultiSelect banks={banks} selectedIds={[]} manualBanks={[]} onSelectedIdsChange={change} onManualBanksChange={vi.fn()} />);
 
-    await user.click(screen.getByRole("button", { name: /bancos que utilizas/i }));
+    await user.click(screen.getByRole("button", { name: /instituciones que utilizas/i }));
     await user.type(screen.getByPlaceholderText("Buscar banco..."), "inter");
     expect(screen.queryByText("Banco de Crédito del Perú")).not.toBeInTheDocument();
     await user.click(screen.getByText("Interbank"));
@@ -25,7 +25,7 @@ describe("BankMultiSelect", () => {
   it("valida el remitente de un banco manual", async () => {
     const manualChange = vi.fn();
     render(<BankMultiSelect banks={banks} selectedIds={[]} manualBanks={[]} onSelectedIdsChange={vi.fn()} onManualBanksChange={manualChange} />);
-    fireEvent.click(screen.getByRole("button", { name: /bancos que utilizas/i }));
+    fireEvent.click(screen.getByRole("button", { name: /instituciones que utilizas/i }));
     fireEvent.click(screen.getByText("Añadir banco manualmente"));
     fireEvent.change(screen.getByPlaceholderText("Nombre del banco"), { target: { value: "Mi caja" } });
     const add = screen.getByRole("button", { name: "Agregar" });
